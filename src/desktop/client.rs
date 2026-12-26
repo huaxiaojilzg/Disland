@@ -182,8 +182,16 @@ fn activation(origin: isize, active: isize, target: isize, minimized: bool) -> A
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Verification {
+    Confirmed,
+    Pending,
+    Rejected,
+}
+
 struct Confirmation {
     deadline: Instant,
+    cold: bool,
     invoked: bool,
 }
 
@@ -191,6 +199,7 @@ impl Confirmation {
     fn new(start: Instant, cold: bool) -> Self {
         Self {
             deadline: start + Duration::from_secs(if cold { 40 } else { 4 }),
+            cold,
             invoked: false,
         }
     }
@@ -206,14 +215,47 @@ impl Confirmation {
         self.invoked = true;
         true
     }
+
+    fn resolve(&self, query: Result<Verification>) -> Verification {
+        match query {
+            Ok(state) => state,
+            // UIA can temporarily lose the document when the renderer starts.
+            Err(_) if self.cold => Verification::Pending,
+            Err(_) => Verification::Rejected,
+        }
+    }
+
+    fn verify_foreground(&mut self, hwnd: HWND, request: &Request, stop: &AtomicBool) -> Outcome {
+        while self.pending(Instant::now(), stop) {
+            if foreground() != hwnd as isize || !is_client(hwnd) {
+                break;
+            }
+            // SAFETY: confirm initialized COM on this thread. No UIA objects escape.
+            let query = unsafe { verify_or_select(hwnd, request, stop, self) };
+            match self.resolve(query) {
+                Verification::Confirmed => {
+                    // The user may have switched away while UI Automation was blocked.
+                    if self.pending(Instant::now(), stop)
+                        && is_client(hwnd)
+                        && foreground() == hwnd as isize
+                    {
+                        return Outcome::Accepted;
+                    }
+                    break;
+                }
+                Verification::Rejected => break,
+                Verification::Pending => thread::sleep(Duration::from_millis(240)),
+            }
+        }
+        Outcome::Unconfirmed
+    }
 }
 
 fn activate(request: &Request, origin: isize, cold: bool, stop: &AtomicBool) -> Outcome {
     let mut client = find_client();
-    let cold = cold || client.is_none();
     // Window creation, loading the sidebar and rendering the selected chat
     // share one deadline. A visible but empty window is still starting up.
-    let mut progress = Confirmation::new(Instant::now(), cold);
+    let mut progress = Confirmation::new(Instant::now(), cold || client.is_none());
     while client.is_none() && progress.pending(Instant::now(), stop) {
         let active = foreground();
         if active != 0 && active != origin && !is_client(active as HWND) {
@@ -262,29 +304,7 @@ fn activate(request: &Request, origin: isize, cold: bool, stop: &AtomicBool) -> 
         let _ = focus_client(hwnd, origin, stop);
         thread::sleep(Duration::from_millis(140));
     }
-    while progress.pending(Instant::now(), stop) {
-        if foreground() != target || !is_client(hwnd) {
-            break;
-        }
-        match unsafe { verify_or_select(hwnd, request, stop, &mut progress) } {
-            // UI Automation can take time even for a header match. Do not
-            // acknowledge the task if focus was lost during that query.
-            Ok(Some(true)) => {
-                if progress.pending(Instant::now(), stop)
-                    && is_client(hwnd)
-                    && foreground() == target
-                {
-                    return Outcome::Accepted;
-                }
-                break;
-            }
-            Ok(Some(false)) => break,
-            // UIA can temporarily lose the document when the renderer starts.
-            Err(_) if !cold => break,
-            Ok(None) | Err(_) => thread::sleep(Duration::from_millis(240)),
-        }
-    }
-    Outcome::Unconfirmed
+    progress.verify_foreground(hwnd, request, stop)
 }
 
 fn automation() -> Result<IUIAutomation2> {
@@ -354,7 +374,7 @@ unsafe fn verify_or_select(
     request: &Request,
     stop: &AtomicBool,
     progress: &mut Confirmation,
-) -> Result<Option<bool>> {
+) -> Result<Verification> {
     unsafe {
         let ui = automation()?;
         let root = ui.ElementFromHandle(AutomationWindow(hwnd))?;
@@ -365,20 +385,24 @@ unsafe fn verify_or_select(
             ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(request.title.as_str()))?;
         let toolbar = by_type(UIA_ToolBarControlTypeId)?;
         if progress.invoked {
-            return Ok(in_header(&root, &toolbar, &named)?.then_some(true));
+            return Ok(if in_header(&root, &toolbar, &named)? {
+                Verification::Confirmed
+            } else {
+                Verification::Pending
+            });
         }
         let rows = ui.CreateAndCondition(&named, &by_type(UIA_ListItemControlTypeId)?)?;
         let items = root.FindAll(TreeScope_Descendants, &rows)?;
         let same = in_header(&root, &toolbar, &named)?;
         let count = items.Length()?;
         if request.match_rule.confirmed_by_header(same, count) {
-            return Ok(Some(true));
+            return Ok(Verification::Confirmed);
         }
         if count == 0 || !request.match_rule.may_select() {
-            return Ok(None);
+            return Ok(Verification::Pending);
         }
         if count != 1 {
-            return Ok(Some(false));
+            return Ok(Verification::Rejected);
         }
         let row = items.GetElement(0)?;
         let window = root.CurrentBoundingRectangle()?;
@@ -393,7 +417,7 @@ unsafe fn verify_or_select(
             || rect.right - rect.left > (window.right - window.left) / 2
             || rect.right <= rect.left
         {
-            return Ok(Some(false));
+            return Ok(Verification::Rejected);
         }
         if request.match_rule == MatchRule::OnlyRunning {
             let status =
@@ -410,13 +434,13 @@ unsafe fn verify_or_select(
                         | "In progress"
                 )
             {
-                return Ok(Some(false));
+                return Ok(Verification::Rejected);
             }
         }
         let target = ui.CreateAndCondition(&named, &by_type(UIA_ButtonControlTypeId)?)?;
         let buttons = row.FindAll(TreeScope_Descendants, &target)?;
         if buttons.Length()? != 1 {
-            return Ok(Some(false));
+            return Ok(Verification::Rejected);
         }
         let button = buttons.GetElement(0)?;
         let invoke: IUIAutomationInvokePattern = button.GetCurrentPatternAs(UIA_InvokePatternId)?;
@@ -427,17 +451,33 @@ unsafe fn verify_or_select(
             || foreground() != hwnd as isize
             || !progress.begin_invoke(Instant::now(), stop)
         {
-            return Ok(Some(false));
+            return Ok(Verification::Rejected);
         }
         // An error can arrive after the click reached the app. Never repeat it.
         invoke.Invoke()?;
-        Ok(None)
+        Ok(Verification::Pending)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_cold_start_retries_query_errors_and_never_retries_a_rejection() {
+        use Verification::*;
+        let start = Instant::now();
+        for (cold, on_error) in [(false, Rejected), (true, Pending)] {
+            let progress = Confirmation::new(start, cold);
+            assert_eq!(
+                progress.resolve(Err(windows::core::Error::empty())),
+                on_error
+            );
+            assert_eq!(progress.resolve(Ok(Rejected)), Rejected);
+            assert_eq!(progress.resolve(Ok(Pending)), Pending);
+            assert_eq!(progress.resolve(Ok(Confirmed)), Confirmed);
+        }
+    }
 
     #[test]
     fn slow_start_can_finish_after_the_window_appears_without_a_second_click() {
