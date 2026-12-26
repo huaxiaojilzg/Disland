@@ -182,7 +182,7 @@ fn native_capture_fixture() {
     exercise_pins(image, d);
     exercise_session();
     println!(
-        "Native buttons, text, all marks, full-frame disposal, zoom, hide, locate, replacement and teardown passed."
+        "Native buttons, text, all marks, stable shade, frame disposal on close, zoom, hide, locate, replacement and teardown passed."
     );
     unsafe {
         CoUninitialize();
@@ -451,7 +451,7 @@ fn exercise_session() {
         ));
     }
     let take = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(!c.complete(take()));
+    assert!(rx.try_recv().is_err(), "editing should not queue a crop");
     // A failed clipboard or save must retain the same document for retry.
     for failure in [Failure::Clipboard, Failure::Save, Failure::Pin] {
         assert!(!c.complete(Completion {
@@ -548,6 +548,18 @@ fn paint(editor: &mut editor::Editor) {
     panic!("capture pump did not settle");
 }
 
+fn assert_shade(image: &Frame, p: Point) {
+    // The chart uses BGRA #e6ecf4 here. A 45% black overlay leaves 55%.
+    let pixel = image.pixel(p);
+    assert!(
+        pixel
+            .into_iter()
+            .zip([134, 130, 126, 255])
+            .all(|(a, b)| a.abs_diff(b) <= 1),
+        "unexpected shade {pixel:?}"
+    );
+}
+
 fn exercise_editor(d: Display) -> Arc<Frame> {
     let r = d.full;
     let image = sample_window(r);
@@ -592,6 +604,10 @@ fn exercise_editor(d: Display) -> Arc<Frame> {
     button(e, props, "8 px");
     button(e, props, "珊瑚红");
     button(e, props, "3 px");
+    let outside = Point::new(74, 325);
+    let initial = e.preview_image(d);
+    assert_shade(&initial, outside);
+    let before = initial.pixel(outside);
     stroke(e, (192, 166), (460, 221));
     let width = |e: &editor::Editor| {
         let Some(worker::Picture::Edits(_, scene)) = e.picture() else {
@@ -613,12 +629,12 @@ fn exercise_editor(d: Display) -> Arc<Frame> {
         pack(280, 180),
     );
     assert_eq!(width(e), 3);
-    let Some(Job::Trim(tiles, bounds)) = e.trim() else {
-        panic!("missing first stroke trim")
-    };
-    assert_eq!(region, bounds);
-    e.trimmed(trim(tiles, bounds).unwrap()).unwrap();
-    assert!(weak.upgrade().is_none());
+    assert_eq!(
+        e.preview_image(d).pixel(outside),
+        before,
+        "background changed on the first annotation"
+    );
+    assert!(weak.upgrade().is_some());
     button(e, bar, "箭头");
     stroke(e, (590, 242), (470, 198));
     button(e, bar, "画笔");
@@ -723,6 +739,36 @@ fn exercise_editor(d: Display) -> Arc<Frame> {
     paint(e);
     let combined = with_controls(e.preview_image(d), &[bar]);
     fixture_file("editor.png", &combined);
+    // Resize by the border, away from any handle. Part of the mosaic now
+    // lies in the shade, and the entire solid redaction is outside the crop.
+    stroke(e, (140, 190), (500, 190));
+    assert_eq!(e.region(), Some(Rect::new(500, 100, 812, 460)));
+    send(e, h, WM_KEYDOWN, VK_SPACE as usize, 0);
+    let partial = Arc::new(e.preview_image(d));
+    assert_eq!(partial.pixel(Point::new(300, 315)), [0, 0, 0, 255]);
+    for y in 295..324 {
+        for x in 451..498 {
+            let p = Point::new(x, y);
+            let expected = combined.pixel(p);
+            let actual = partial.pixel(p);
+            for channel in 0..3 {
+                let dim = (expected[channel] as f32 * 0.55).round() as u8;
+                assert!(
+                    dim.abs_diff(actual[channel]) <= 1,
+                    "mosaic exposed at {p:?}"
+                );
+            }
+        }
+    }
+    let Some(worker::Picture::Edits(tiles, scene)) = e.picture() else {
+        panic!("missing resized output")
+    };
+    let clipped = render::flatten(&tiles, &scene).unwrap();
+    assert!(clipped.data == crop(&[partial], scene.rect).unwrap().data);
+    drop(tiles);
+    send(e, h, WM_KEYDOWN, VK_SPACE as usize, 0);
+    button(e, bar, "撤销");
+    assert_eq!(e.region(), Some(region));
     assert_eq!(button(e, bar, "固定"), editor::Intent::Finish(Action::Pin));
     assert_eq!(button(e, bar, "保存"), editor::Intent::Finish(Action::Save));
     assert_eq!(button(e, bar, "复制"), editor::Intent::Finish(Action::Copy));
@@ -731,6 +777,7 @@ fn exercise_editor(d: Display) -> Arc<Frame> {
     };
     assert_eq!(scene.marks.len(), 7);
     let output = Arc::new(render::flatten(&tiles, &scene).unwrap());
+    drop(tiles);
     fixture_file("export.png", &output);
     assert_eq!(output.rect, region);
     send(e, h, WM_KEYDOWN, VK_SPACE as usize, 0);
@@ -752,6 +799,10 @@ fn exercise_editor(d: Display) -> Arc<Frame> {
     }
     assert_eq!(output.pixel(Point::new(300, 315)), [0, 0, 0, 255]);
     drop(editor);
+    assert!(
+        weak.upgrade().is_none(),
+        "frozen desktop still retained after closing"
+    );
     assert_eq!(unsafe { IsWindow(h) }, 0);
     assert_eq!(unsafe { IsWindow(bar) }, 0);
     assert_eq!(unsafe { IsWindow(props) }, 0);
@@ -995,9 +1046,8 @@ fn cross_display(left: u32, right: u32) {
     };
     let mut e =
         editor::Editor::open(snapshot, &screens, Locale::Chinese, false, None, b.center()).unwrap();
-    stroke(&mut e, (200, 240), (-120, 30));
-    let r = Rect::new(-120, 30, 200, 240);
-    assert_eq!(e.region(), Some(r));
+    stroke(&mut e, (130, 200), (-120, 30));
+    assert_eq!(e.region(), Some(Rect::new(-120, 30, 130, 200)));
     let bar = unsafe {
         FindWindowW(
             wide("Disland.Capture").as_ptr(),
@@ -1007,10 +1057,10 @@ fn cross_display(left: u32, right: u32) {
     button(&mut e, bar, "遮挡");
     // Client coordinates on the left display cross the seam at x=640.
     stroke(&mut e, (632, 160), (648, 188));
-    let Some(Job::Trim(kept, bounds)) = e.trim() else {
-        panic!("no trim")
-    };
-    e.trimmed(trim(kept, bounds).unwrap()).unwrap();
+    button(&mut e, bar, "选择");
+    stroke(&mut e, (130, 200), (200, 240));
+    let r = Rect::new(-120, 30, 200, 240);
+    assert_eq!(e.region(), Some(r));
     let h = e.owner();
     send(&mut e, h, WM_KEYDOWN, VK_SPACE as usize, 0);
     let previews = screens.map(|display| Arc::new(e.preview_image(display)));
@@ -1026,5 +1076,7 @@ fn cross_display(left: u32, right: u32) {
         crop(&previews, r).unwrap().data == output.data,
         "cross-display preview"
     );
-    println!("Two panes at {left}/{right} DPI: 320 x 210 seam, reverse drag and redaction passed.");
+    println!(
+        "Two panes at {left}/{right} DPI: 320 x 210 seam, reverse drag, redaction and resize passed."
+    );
 }

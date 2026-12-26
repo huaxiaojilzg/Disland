@@ -55,6 +55,12 @@ public static class DislandSmoke {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Rect r);
+    public static bool HasSize(IntPtr h, int w, int height) {
+        return GetWindowRect(h, out Rect r) && r.right-r.left==w && r.bottom-r.top==height;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int id);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent,IntPtr after,string cls,string title);
@@ -323,7 +329,7 @@ function Wait-CaptureControl([string]$Title,[string]$Class='Disland.Capture',[In
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         $h = [DislandSmoke]::Owned($app.Id,$Parent,$Class,$Title)
-        if ($h -ne 0) { return $h }
+        if ($h -ne 0) { Write-Verbose "Found control $Title"; return $h }
         if ($app.HasExited) { throw "Test process exited during $Title" }
         Start-Sleep -Milliseconds 10
     } while ($watch.Elapsed.TotalSeconds -lt 10)
@@ -359,6 +365,17 @@ function Test-ScreenshotFlow {
             Start-Sleep -Milliseconds 5
         }
         Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Rectangle not committed before saving'
+        # Enlarge the crop directly in the rectangle tool. A cancelled save
+        # must preserve the new dimensions as well as the first annotation.
+        [DislandSmoke]::Pointer($overlay,653,473,0x201,1)
+        [DislandSmoke]::Pointer($overlay,723,508,0x200,1)
+        [DislandSmoke]::Pointer($overlay,723,508,0x202,0)
+        $redo = Wait-CaptureControl '重做' 'Button' $bar
+        [void][DislandSmoke]::PostMessageW($undo,0xF5,0,0)
+        $null = Wait-Island { [DislandSmoke]::IsWindowEnabled($redo) } 'resize undo'
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Resize undo also removed the annotation'
+        [void][DislandSmoke]::PostMessageW($redo,0xF5,0,0)
+        $null = Wait-Island { ![DislandSmoke]::IsWindowEnabled($redo) } 'resize redo'
         [void][DislandSmoke]::PostMessageW($save,0xF5,0,0)
         $picker = Wait-CaptureControl '另存为 PNG' '#32770'
         # Exercise a modal interval longer than the normal blur grace period.
@@ -378,11 +395,16 @@ function Test-ScreenshotFlow {
         [void][DislandSmoke]::PostMessageW($yes,0xF5,0,0)
         $pinned = Wait-CaptureControl 'Disland · #1'
         $null = Wait-Island { [DislandSmoke]::IsWindowVisible($main) } 'island restoration'
+        Assert-Island ([DislandSmoke]::HasSize($pinned,560,335)) 'Pin did not use the resized 560 x 335 crop'
         Assert-Island (![DislandSmoke]::IsWindow($overlay)) 'Overlay still present'
         [void][DislandSmoke]::PostMessageW($pinned,0x10,0,0)
         $null = Wait-Island { ![DislandSmoke]::IsWindow($pinned) } 'pin closure'
         $null = Wait-Preview
-        Write-Output 'PASS: overview, hidden island, capture, region, rectangle, save cancellation, pin confirmation, pin and independent close'
+        Write-Output 'PASS: overview, hidden island, capture, region, rectangle, resize, undo/redo, save cancellation, pin confirmation, 560 x 335 pin and independent close'
+    } catch {
+        # Cleanup can also fail if a modal dialog is still open.
+        Write-Warning "Screenshot flow failed at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+        throw
     } finally {
         if (!$app.HasExited) {
             $picker = [DislandSmoke]::Owned($app.Id,0,'#32770','另存为 PNG')

@@ -167,7 +167,7 @@ impl Scene {
 
 enum Change {
     Mark(usize, Option<Mark>, Option<Mark>),
-    Crop(Rect, Rect),
+    Selection(Rect, Rect),
 }
 
 pub struct Document {
@@ -192,10 +192,12 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    pub fn crop(&mut self, r: Rect) {
+    /// Only the output rectangle changes. Marks stay in source coordinates,
+    /// including those temporarily outside the selection.
+    pub fn select(&mut self, r: Rect) {
         let from = self.scene.rect;
-        if from != r && from.intersect(r) == Some(r) {
-            self.commit(Change::Crop(from, r));
+        if from != r && r.valid() {
+            self.commit(Change::Selection(from, r));
         }
     }
 
@@ -234,7 +236,7 @@ impl Document {
 
     fn apply(&mut self, c: &Change, forward: bool) {
         match c {
-            Change::Crop(from, to) => self.scene.rect = if forward { *to } else { *from },
+            Change::Selection(from, to) => self.scene.rect = if forward { *to } else { *from },
             Change::Mark(i, from, to) => {
                 let (a, b) = if forward { (from, to) } else { (to, from) };
                 if a.is_some() {
@@ -275,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn history_preserves_order_and_disallows_expansion() {
+    fn history_preserves_order_across_selection_changes() {
         let r = Rect::new(-40, -10, 50, 90);
         let mut d = Document::new(r);
         let a = mark(Shape::Rectangle);
@@ -285,9 +287,12 @@ mod tests {
         d.replace(0, Some(a.moved(200, 100, r)));
         assert_eq!(d.scene.marks[0].end, r.end());
         d.replace(0, None);
-        d.crop(r.expand(1));
+        d.select(Rect::at(r.start(), 0, 1));
+        d.select(r.expand(1));
+        assert_eq!(d.scene.rect, r.expand(1));
+        d.undo();
         assert_eq!(d.scene.rect, r);
-        d.crop(r.expand(-3));
+        d.select(r.expand(-3));
         for _ in 0..3 {
             d.undo();
         }

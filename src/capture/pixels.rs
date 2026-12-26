@@ -58,23 +58,6 @@ impl Frame {
 
 pub type Tiles = Vec<Arc<Frame>>;
 
-/// Drop every pixel outside the first selection. Keep the display boundaries
-/// so each preview pane only needs to upload its own part to Direct2D.
-pub fn trim(tiles: Tiles, selection: Rect) -> Option<Tiles> {
-    let mut kept = Vec::new();
-    for frame in tiles {
-        let Some(part) = frame.rect.intersect(selection) else {
-            continue;
-        };
-        if part == frame.rect {
-            kept.push(frame);
-        } else {
-            kept.push(Arc::new(crop(&[frame], part)?));
-        }
-    }
-    (!kept.is_empty()).then_some(kept)
-}
-
 /// Never allocate the virtual desktop bounding box. Only stitch the final
 /// selection. Gaps in a non-rectangular monitor layout remain opaque black.
 pub fn crop(tiles: &[Arc<Frame>], rect: Rect) -> Option<Frame> {
@@ -110,12 +93,7 @@ mod tests {
         let tiles = [Arc::new(left), Arc::new(right)];
         let r = Rect::new(-100, -8, 140, 88);
         let out = crop(&tiles, r).unwrap();
-        let kept = trim(tiles.to_vec(), r).unwrap();
-        assert_eq!(kept.len(), 2);
-        assert_eq!(kept[0].rect, Rect::new(-100, -8, 0, 88));
-        assert_eq!(kept[1].rect, Rect::new(0, 0, 140, 88));
-        assert_eq!(crop(&kept, r).unwrap().data, out.data);
-        assert!(trim(tiles.to_vec(), Rect::new(8, -6, 90, 0)).is_none());
+        assert!(crop(&tiles, Rect::new(8, -6, 90, 0)).is_none());
         for y in r.top..r.bottom {
             for x in r.left..r.right {
                 let p = Point::new(x, y);

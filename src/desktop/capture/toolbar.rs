@@ -197,7 +197,10 @@ impl Action {
         let label = self.label(l, reopen);
         let key = match self {
             Self::Tool(Tool::Select) => {
-                return format!("{}   V", l.text("选择、移动或裁剪", "Select, move or crop"));
+                return format!(
+                    "{}   V",
+                    l.text("选择、移动或调整选区", "Select, move or resize")
+                );
             }
             Self::Tool(Tool::Redact) => {
                 return format!("{}   B", l.text("实色遮挡", "Solid redaction"));

@@ -39,13 +39,11 @@ pub(super) enum Picture {
 
 pub(super) enum Job {
     Capture(Vec<Display>),
-    Trim(Tiles, Rect),
     Export(Picture, Target),
 }
 
 pub(super) enum Outcome {
     Frozen(Result<backend::Snapshot, Failure>),
-    Trimmed(Result<Tiles, Failure>),
     Exported(Result<Option<Arc<Frame>>, Failure>),
 }
 
@@ -57,7 +55,6 @@ pub(in crate::desktop) struct Completion {
 fn run(ticket: &Ticket, job: Job) -> Outcome {
     match job {
         Job::Capture(screens) => Outcome::Frozen(backend::snapshot(&screens)),
-        Job::Trim(tiles, rect) => Outcome::Trimmed(trim(tiles, rect).ok_or(Failure::Size)),
         Job::Export(picture, target) => Outcome::Exported(export(ticket, picture, target)),
     }
 }

@@ -63,10 +63,11 @@ Disland saves your language and both cat preferences across restarts. The instal
 This feature is available in [builds from this branch](#build-from-source). The public v0.2.7 release predates it. The EXE works without a Codex connection or notification access. The browser demo simulates the settings. See the [capture settings](./docs/design/cat-island/en/capture.png), [annotation example](./docs/design/cat-island/capture-editor.png) and [pin controls](./docs/design/cat-island/capture-pin.png).
 
 1. Right-click the tray icon or an empty part of the island and choose **Capture and pins**. Choose a region or window, or capture the display under the pointer. The overview also shows a capture button when space permits.
-2. Drag across one or more displays, or click a highlighted window. A window selection includes any overlapping content visible on screen. Adjust the eight handles. Arrow keys move the selection by one pixel, or ten with Shift.
+2. Drag across one or more displays, or click a highlighted window. A window selection includes any overlapping content visible on screen. The area outside the selection stays dimmed throughout editing. Drag the border or any of the eight handles to resize. Arrow keys move the selection by one pixel, or ten with Shift.
 3. Hover over an icon for its name and shortcut. Use `V` to select, `R` for a rectangle, `A` for an arrow, `P` for a pen, `T` for text and `N` for numbered badges. Pick a color and size, or scroll inside the selection to adjust size. With the text tool active, click an existing label to edit it. Enter applies the change, Shift + Enter inserts a line and Esc discards the edit.
-4. **Use solid redaction (`B`) for sensitive information.** Mosaic (`M`) only reduces legibility. The first annotation discards pixels outside the selection. Crop inward or choose Retake for a new area.
-5. Use Select to move annotations, Delete to remove them, Ctrl + Z to undo, and Ctrl + Y or Ctrl + Shift + Z to redo. On the canvas, Space toggles a clean preview. Use Tab and Shift + Tab to focus buttons and Enter or Space to activate one. Esc cancels the current operation, then exits capture.
+4. **Use solid redaction (`B`) for sensitive information.** Mosaic (`M`) only reduces legibility. Both remain visible in the dimmed area when you shrink the selection.
+5. After annotating, drag an outer handle to expand or shrink the selection. Press `V` to drag empty space inside the selection to move it, drag a mark to move that mark, or drag outside to select a new area. Marks stay anchored to the original pixels and reappear when you expand the selection. Copy, Save and Pin use only the final selection. Choose Retake to capture a fresh desktop image.
+6. Delete removes a selected mark. Ctrl + Z undoes an edit, including selection changes after annotating. Ctrl + Y or Ctrl + Shift + Z redoes it. On the canvas, Space toggles a clean preview. Use Tab and Shift + Tab to focus buttons and Enter or Space to activate one. Esc cancels the current operation, then exits capture.
 
 | Action | Shortcut | Result |
 | --- | --- | --- |
@@ -80,7 +81,7 @@ In **Settings → Capture and pins**, select no delay, 3 seconds or 5 seconds. Y
 
 Capture hides the island and its pins. Task and notification updates continue without replaying alerts afterwards. Disland only captures on request. Images and annotations stay out of settings, diagnostics, the WebView and the network. Pinning leaves files and the clipboard untouched. Copy asks Windows to [exclude images from clipboard history and cloud sync](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) by default. Other clipboard software can still read them. Hide pins before sharing your screen.
 
-This implementation targets SDR. Protected content may appear blank or fail to capture. HDR colors may differ. Frozen displays share a 192 MiB raw pixel budget. Pins share 128 MiB of original pixels across up to 24 images. Reduce the selection, close old pins or save a file if you reach a limit.
+This implementation targets SDR. Protected content may appear blank or fail to capture. HDR colors may differ. The frozen screen images stay in memory until editing and export finish so you can keep adjusting the selection. They share a 192 MiB raw pixel budget. A pin keeps only the flattened result. You can expand a crop up to the original pin bounds when editing it again. Pins share 128 MiB of original pixels across up to 24 images. Reduce the selection, close old pins or save a file if you reach a limit.
 
 ## Windows notifications
 
@@ -219,7 +220,7 @@ The [native fixture](./src/desktop/capture/tests.rs) uses synthetic pixels on a 
 cargo test --release --locked native_capture_fixture -- --ignored --nocapture
 ```
 
-On a **sanitized interactive desktop**, the [live test](./src/desktop/capture/tests/interactive.rs) briefly displays and captures a reference image. Keep it uncovered. The test compares the actual preview and pin pixels, then writes only the verified sample crop to `target\capture-fixture\desktop-标注.png`. It leaves the clipboard alone by default. Setting `DISLAND_LIVE_COPY=replace` **overwrites the clipboard** and is only suitable for a disposable test session.
+On a **sanitized interactive desktop**, the [live test](./src/desktop/capture/tests/interactive.rs) briefly displays and captures a reference image. Keep it uncovered. The test checks the shade before and after drawing and during a drag, restored pixels after expansion, redaction outside the selection and the final pin. It writes only the verified sample crop to `target\capture-fixture\desktop-标注.png`. It leaves the clipboard alone by default. Setting `DISLAND_LIVE_COPY=replace` **overwrites the clipboard** and is only suitable for a disposable test session.
 
 ```powershell
 $env:DISLAND_LIVE_CAPTURE = '1'
@@ -227,7 +228,7 @@ try { cargo test --release --locked live_desktop_capture -- --ignored --nocaptur
 finally { Remove-Item -LiteralPath Env:DISLAND_LIVE_CAPTURE }
 ```
 
-The usual `-Capture` switch saves images of the test window. **Only on a sanitized interactive test desktop**, run `pwsh -NoProfile -File .\scripts\test-windows.ps1 -ScreenshotFlow` separately. It reads the desktop and exercises the overview, selection, rectangle tool, save cancellation, pin confirmation and independent close without saving or copying the image.
+The usual `-Capture` switch saves images of the test window. **Only on a sanitized interactive test desktop**, run `pwsh -NoProfile -File .\scripts\test-windows.ps1 -ScreenshotFlow` separately. It reads the desktop and exercises the overview, selection, expansion after drawing a rectangle, undo and redo, save cancellation, pin dimensions and independent close without saving or copying the image.
 
 For manual checks, drag across a checkerboard on two displays with different scaling and inspect the seam and dimensions. Use a Chinese input method to enter two lines. Redact a sample account number and compare the PNG, disposable test clipboard and pin. Test a shortcut conflict, save cancellation, a busy clipboard, click-through and tray recovery. Move a pin while typing in another app. Check full-screen apps, lock, sleep, display removal and exit.
 

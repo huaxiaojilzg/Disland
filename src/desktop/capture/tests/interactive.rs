@@ -142,7 +142,7 @@ fn visible_snapshot(rect: Rect, expected: &Frame) {
         }
         thread::sleep(Duration::from_millis(25));
     }
-    panic!("visible pixels differ from reference");
+    panic!("visible pixels differ from reference at {rect:?}");
 }
 
 #[test]
@@ -275,24 +275,50 @@ fn run(d: Display, r: Rect, sample: &Frame) {
             assert_eq!(e.region(), Some(r));
             // First press outside the chart selects an independent region.
             stroke(e, (a - 8, b - 8), (a + 120, b + 60));
-            stroke(e, (a + 812, b + 460), (a + 140, b + 100));
+            stroke(e, (a + 760, b + 430), (a + 140, b + 100));
         }
     }
-    let selected = Rect::new(140, 100, 812, 460).shifted(r.left, r.top);
+    let area = |x, y, u, v| Rect::new(x, y, u, v).shifted(r.left, r.top);
+    let initial = area(140, 100, 760, 430);
+    let selected = area(140, 100, 812, 460);
     let e = edit(&mut c);
-    assert_eq!(e.region(), Some(selected));
+    assert_eq!(e.region(), Some(initial));
     let bar = toolbar(e);
     let h = e.owner();
+    paint(e);
+    // Read back a patch that spans two colors on the test chart. Compare
+    // the visible desktop, not just the off-screen reference, at each step.
+    let outside = area(40, 220, 130, 370);
+    let dimmed = crop(&[Arc::new(e.preview_image(d))], outside).unwrap();
+    assert_shade(&dimmed, r.start().shift(74, 325));
+    visible_snapshot(outside, &dimmed);
     button(e, bar, "矩形");
     stroke(e, (a + 192, b + 166), (a + 460, b + 221));
-    let Some(job) = e.trim() else {
-        panic!("trim missing")
-    };
-    c.worker
-        .submit(&c.session.as_ref().unwrap().ticket, job)
-        .unwrap();
-    assert!(!c.complete(next()));
-    let e = edit(&mut c);
+    paint(e);
+    visible_snapshot(outside, &dimmed);
+    // Drag the outside corner without leaving the rectangle tool.
+    send(e, h, WM_LBUTTONDOWN, 1, pack(a + 763, b + 433));
+    send(e, h, WM_MOUSEMOVE, 1, pack(a + 815, b + 463));
+    // SetCapture queues a mouse move at the user's real cursor. Repaint
+    // directly while the synthetic drag is active, without consuming it.
+    send(e, h, window::REPAINT, 0, 0);
+    assert_eq!(e.region(), Some(selected));
+    visible_snapshot(outside, &dimmed);
+    let chart = [Arc::new(Frame {
+        rect: r,
+        data: sample.data.clone(),
+    })];
+    let added = area(775, 155, 799, 235);
+    let bright = crop(&chart, added).unwrap();
+    visible_snapshot(added, &bright);
+    send(e, h, WM_LBUTTONUP, 0, pack(a + 815, b + 463));
+    button(e, bar, "撤销");
+    assert_eq!(e.region(), Some(initial));
+    button(e, bar, "重做");
+    assert_eq!(e.region(), Some(selected));
+    paint(e);
+    visible_snapshot(added, &bright);
+    println!("45% shade stayed stable during the first annotation, live resize and undo/redo.");
     for (label, x, y, u, v) in [
         ("箭头", 590, 242, 470, 198),
         ("画笔", 190, 396, 332, 382),
@@ -314,6 +340,18 @@ fn run(d: Display, r: Rect, sample: &Frame) {
     button(e, bar, "撤销");
     button(e, bar, "重做");
     button(e, bar, "选择");
+    stroke(e, (a + 705, b + 245), (a + 715, b + 245));
+    assert_eq!(e.region(), Some(selected.shifted(10, 0)));
+    button(e, bar, "撤销");
+    stroke(e, (a + 140, b + 280), (a + 410, b + 280));
+    assert_eq!(e.region(), Some(area(410, 100, 812, 460)));
+    paint(e);
+    let protected = area(290, 310, 390, 336);
+    visible_snapshot(protected, &Frame::blank(protected).unwrap());
+    visible_snapshot(outside, &dimmed);
+    button(e, bar, "撤销");
+    assert_eq!(e.region(), Some(selected));
+    println!("Moving and shrinking the selection kept the original redaction covered.");
     send(e, h, WM_KEYDOWN, VK_SPACE as usize, 0);
     paint(e);
     let Some(worker::Picture::Edits(tiles, scene)) = e.picture() else {
@@ -321,14 +359,8 @@ fn run(d: Display, r: Rect, sample: &Frame) {
     };
     assert_eq!(scene.rect, selected);
     assert_eq!(scene.marks.len(), 7);
-    let expected = crop(
-        &[Arc::new(Frame {
-            rect: r,
-            data: sample.data.clone(),
-        })],
-        selected,
-    )
-    .unwrap();
+    let expected = crop(&chart, selected).unwrap();
+    assert!(source_matches(&tiles, r, sample));
     assert!(source_matches(&tiles, selected, &expected));
     let image = render::flatten(&tiles, &scene).unwrap();
     assert_eq!(image.pixel(r.start().shift(300, 315)), [0, 0, 0, 255]);

@@ -131,6 +131,32 @@ impl Rect {
             })
             .min_by_key(|(d, _)| *d)
             .map(|(_, g)| g)
+            .or_else(|| {
+                // The whole border can be dragged. Keep the larger hit
+                // targets above for corners and side handles.
+                let edge = (radius / 2).max(1);
+                if p.x < self.left - edge
+                    || p.x > self.right + edge
+                    || p.y < self.top - edge
+                    || p.y > self.bottom + edge
+                {
+                    return None;
+                }
+                let axis = |v: i32, a: i32, b: i32| {
+                    if (v - a).abs() <= edge {
+                        -1
+                    } else if (v - b).abs() <= edge {
+                        1
+                    } else {
+                        0
+                    }
+                };
+                let grip = Grip(
+                    axis(p.x, self.left, self.right),
+                    axis(p.y, self.top, self.bottom),
+                );
+                (grip != Grip(0, 0)).then_some(grip)
+            })
     }
 }
 
