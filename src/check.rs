@@ -15,11 +15,7 @@ pub fn check(root: PathBuf, file: PathBuf) -> bool {
     };
     let board = Board::from_tasks(&scan.tasks, &settings);
     let (running, unread) = board.counts();
-    let named = board
-        .tasks
-        .iter()
-        .filter(|t| t.title != "未命名任务")
-        .count();
+    let named = board.tasks.iter().filter(|t| !t.title.is_empty()).count();
     let current_running = std::env::var("CODEX_THREAD_ID").ok().map(|id| {
         board.tasks.iter().any(|t| {
             t.id.split_once('/').is_some_and(|(thread, _)| thread == id)

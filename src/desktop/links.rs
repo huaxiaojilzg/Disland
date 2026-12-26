@@ -167,7 +167,8 @@ mod tests {
                 kept_unread: false,
                 title: "https://invalid.example/".into(),
                 phase: Phase::Completed,
-                note: String::new(),
+                activity: None,
+                duration_ms: None,
                 at: 1,
             }],
             ..Default::default()
@@ -205,7 +206,7 @@ mod tests {
         assert_eq!(rule(&board), Never);
         board.tasks[0].kind = Kind::Read;
         assert_eq!(rule(&board), Never);
-        board.tasks[0].title = "未命名任务".into();
+        board.tasks[0].title.clear();
         assert_eq!(rule(&board), Never);
         board.tasks[0].title = "新的标题".into();
         board.health = Health::Partial;

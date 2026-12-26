@@ -6,6 +6,7 @@ mod window;
 
 use crate::{
     engine::{Command, Worker},
+    language::{Language, Locale},
     model::Board,
 };
 use screen::{Layout, Screen};
@@ -14,7 +15,7 @@ use std::{
     cell::Cell,
     error::Error,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr::null_mut,
     sync::mpsc,
     time::{Duration, Instant},
@@ -41,8 +42,11 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
 
-pub fn show_error() {
-    let message = wide("无法启动 Disland。请确认 WebView2 运行时可用，并且本地应用数据目录可写。");
+pub fn show_error(locale: Locale) {
+    let message = wide(locale.text(
+        "无法启动 Disland。请确认 WebView2 运行时可用，并且本地应用数据目录可写。",
+        "Disland could not start. Check that WebView2 is installed and you can write to the app data folder.",
+    ));
     unsafe {
         MessageBoxW(
             null_mut(),
@@ -56,6 +60,7 @@ pub fn show_error() {
 fn html() -> String {
     include_str!("../../ui/index.html")
         .replace("/* island.css */", include_str!("../../ui/island.css"))
+        .replace("/* strings.js */", include_str!("../../ui/strings.js"))
         .replace("/* companion.js */", include_str!("../../ui/companion.js"))
         .replace("/* island.js */", include_str!("../../ui/island.js"))
 }
@@ -84,6 +89,9 @@ enum PageEvent {
     },
     ToggleTether {},
     ToggleGreeting {},
+    SetLanguage {
+        language: Language,
+    },
     Menu,
     Refresh,
 }
@@ -193,6 +201,9 @@ impl App<'_> {
             Choice::Greeting => {
                 let _ = self.worker.sender.send(Command::ToggleGreeting);
             }
+            Choice::SetLanguage(language) => {
+                let _ = self.worker.sender.send(Command::SetLanguage(language));
+            }
             Choice::Screen(screen) => self.new_screen(screen),
         }
     }
@@ -205,6 +216,14 @@ impl App<'_> {
                     .as_ref()
                     .filter(|_| self.ready && !self.hidden && self.compact())
                     .map_or(0, |previous| board.completions_since(previous));
+                if self.board.as_ref().is_none_or(|b| b.locale != board.locale) {
+                    let title = wide(
+                        board
+                            .locale
+                            .text("Disland · Codex 任务", "Disland · Codex tasks"),
+                    );
+                    unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
+                }
                 self.tray.update(&board);
                 self.board = Some(board);
                 self.send_tasks(completions);
@@ -293,6 +312,9 @@ impl App<'_> {
             }
             Update::Page(PageEvent::ToggleGreeting {}) => {
                 let _ = self.worker.sender.send(Command::ToggleGreeting);
+            }
+            Update::Page(PageEvent::SetLanguage { language }) => {
+                let _ = self.worker.sender.send(Command::SetLanguage(language));
             }
             Update::Page(PageEvent::Menu) => self.menu(),
         }
@@ -403,8 +425,8 @@ impl App<'_> {
     }
 }
 
-pub fn run(root: PathBuf, data: PathBuf) -> Result<(), Box<dyn Error>> {
-    let Some(window) = Window::create(&data)? else {
+pub fn run(root: PathBuf, data: &Path) -> Result<(), Box<dyn Error>> {
+    let Some(window) = Window::create(data)? else {
         return Ok(());
     };
     let screen = Screen::primary().ok_or_else(|| io::Error::other("Missing display"))?;
@@ -478,7 +500,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_buttons_send_only_the_two_local_preferences() {
+    fn settings_buttons_accept_only_known_local_preferences() {
+        for language in ["system", "zh-CN", "en"] {
+            let event = format!(r#"{{"type":"setLanguage","language":"{language}"}}"#);
+            assert!(matches!(
+                serde_json::from_str::<PageEvent>(&event),
+                Ok(PageEvent::SetLanguage { .. })
+            ));
+        }
         assert!(matches!(
             serde_json::from_str::<PageEvent>(r#"{"type":"toggleTether"}"#),
             Ok(PageEvent::ToggleTether {})
@@ -488,6 +517,9 @@ mod tests {
             Ok(PageEvent::ToggleGreeting {})
         ));
         for invalid in [
+            r#"{"type":"setLanguage","language":"fr"}"#,
+            r#"{"type":"setLanguage","language":null}"#,
+            r#"{"type":"setLanguage","language":"en","path":"other"}"#,
             r#"{"type":"toggleTether","path":"other"}"#,
             r#"{"type":"toggleGreeting","id":"job/one"}"#,
             r#"{"type":"theme","name":"cloud"}"#,

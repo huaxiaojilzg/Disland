@@ -5,6 +5,7 @@ mod check;
 mod desktop;
 mod engine;
 mod events;
+mod language;
 mod model;
 mod settings;
 mod source;
@@ -34,9 +35,10 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(windows)]
-    if let Err(error) = desktop::run(codex, data) {
+    if let Err(error) = desktop::run(codex, &data) {
         eprintln!("Disland startup failed: {error}");
-        desktop::show_error();
+        let settings = settings::Settings::load(&data.join("state.json")).unwrap_or_default();
+        desktop::show_error(settings.language.resolve());
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

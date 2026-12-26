@@ -40,11 +40,7 @@ pub(super) enum MatchRule {
 }
 
 pub(super) fn match_rule(board: &Board, task: &DisplayTask, thread: &str) -> MatchRule {
-    if board.health != Health::Ready
-        || task.title.is_empty()
-        || task.title == "未命名任务"
-        || task.title.chars().count() >= 512
-    {
+    if board.health != Health::Ready || task.title.is_empty() || task.title.chars().count() >= 512 {
         return MatchRule::Never;
     }
     let mut rule = MatchRule::Unique;

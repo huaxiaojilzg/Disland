@@ -12,7 +12,8 @@
   </style>
 </head>
 <body>
-  <main id="island" aria-label="Codex 任务示例" data-view="compact"></main>
+  <main id="island" data-view="compact"></main>
+  <script src="../../../ui/strings.js"></script>
   <script src="../../../ui/companion.js"></script>
   <script>
   // Use the production view with a memory-only fixture. Never pass a URL,
@@ -21,11 +22,18 @@
     let items = [], serial = 1, hideTether = false, muteGreeting = false;
     const notify = info => parent.postMessage({dislandDemo:true,...info},'*');
     const note = (text) => notify({note:text});
-    const names = ['修复登录超时','优化搜索体验','补齐单元测试','更新接口文档','整理主题配置','调整窗口圆角'];
+    const english = new URLSearchParams(location.search).get('lang') === 'en';
+    const system = navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+    let language = english ? 'en' : 'zh-CN';
+    const names = english
+      ? ['Fix login timeout','Improve search','Add unit tests','Update API docs','Review themes','Round corners']
+      : ['修复登录超时','优化搜索体验','补齐单元测试','更新接口文档','整理主题配置','调整窗口圆角'];
     const make = (i, kind, age) => ({
       id:'demo-'+i+'/v'+serial, title:names[i], kind,
       phase:kind === 'running' ? 'running' : 'completed',
-      at:Date.now()-age*1000, note:kind === 'running' ? '正在处理任务' : '本轮执行已完成'
+      at:Date.now()-age*1000,
+      activity:kind === 'running' ? [null,'fileChange','command',null,'tool'][i] : null,
+      durationMs:kind === 'running' ? null : 64000
     });
     function reset() {
       serial = 1;
@@ -38,7 +46,9 @@
       const unread = sorted.filter(t=>t.kind==='unread' && !t.previous);
       const running = sorted.filter(t=>t.kind==='running');
       const shortlist = [unread[0],...running,...unread.slice(1)].filter(Boolean).slice(0,3).map(t=>t.id);
-      window.disland.receive({tasks:structuredClone(sorted),shortlist,hideTether,muteGreeting,health:'ready'},count);
+      const locale = language === 'system' ? system : language;
+      window.disland.receive({tasks:structuredClone(sorted),shortlist,hideTether,muteGreeting,language,locale,health:'ready'},count);
+      notify({locale});
     }
     let width;
     function fit() {
@@ -76,6 +86,9 @@
         } else if (msg.type==='mark') {
           mark(task,msg.read);
           note(msg.read?'已读记录已更新。':'已手动保留未读。再打开一次，提醒仍会保留。');
+        } else if (msg.type==='setLanguage') {
+          language=msg.language; paint();
+          note('已切换界面语言，模拟会话标题保持原文。演示中的设置仅在当前页面有效。');
         } else if (msg.type==='toggleTether') {
           hideTether=!hideTether; paint();
           note(hideTether?'已隐藏拉绳小猫。点常驻条仍可展开。':'已显示拉绳小猫。点按和拖动都可以收展。');
@@ -98,15 +111,16 @@
       const {action}=e.data;
       if (action==='settings') {
         window.disland.rootView('settings');
-        note('点击任意一行切换开关。演示只在当前页面内保留设置。');
+        note('选择界面语言，或点击整行切换小猫开关。演示只在当前页面内保留设置。');
       } else if(action==='resume') {
         window.disland.rootView('compact');
         resume(0); paint();
-        note('「修复登录超时」已开始新一轮，旧结果不再占用速览位置。');
+        note('「'+names[0]+'」已开始新一轮，旧结果不再占用速览位置。');
       } else if(action==='finish') {
         window.disland.rootView('compact');
         const target=items.filter(t=>t.kind==='running' && !t.previous).sort((a,b)=>b.at-a.at)[0] || resume(0);
-        target.kind='unread'; target.phase='completed'; target.at=Date.now(); target.note='本轮执行已完成';
+        target.durationMs=Date.now()-target.at;
+        target.kind='unread'; target.phase='completed'; target.at=Date.now(); target.activity=null;
         paint(1);
         note('「'+target.title+'」已完成。'+(muteGreeting?'当前完成问候已关闭。':'六秒内连续完成只问候一次。'));
       } else if(action==='reset'){

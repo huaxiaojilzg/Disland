@@ -40,6 +40,7 @@ nav a:hover { color:var(--accent) }
 .landscape { pointer-events:none }
 .desk-caption { position:absolute; inset:auto auto 15px 28px; color:#f4f2ff; font-size:12px; letter-spacing:.05em; pointer-events:none; text-shadow:0 1px 6px #262442 }
 .desk-caption span { font-size:11px; color:white; opacity:.87; margin-right:10px }
+.desk-caption small { font:inherit }
 .controls { flex-wrap:wrap; gap:10px; padding:20px 26px 0 }
 .controls .flex { flex:1 }
 button { color:#2f3249; font-family:inherit; font-size:14px; font-weight:600; line-height:1.5; cursor:pointer; padding:9px 16px; background:#f0f0f8; border:1px solid transparent; border-radius:11px; min-height:41px; transition:background .15s ease }
@@ -89,6 +90,7 @@ td:last-child,th:last-child { padding-right:0 }
   background:radial-gradient(ellipse 54% 100% at 5% 0,#3b3262,transparent 100%),linear-gradient(133deg,#22223d,#151626 70%,#19293d) }
 .dark h3 { font-size:clamp(25px,2.8vw,32px); margin-bottom:18px; line-height:1.48 }
 .dark p { font-size:15px; color:#d2d1e4 }
+.dark a { color:#85efc7 }
 .dark .eyebrow,.beats time { font-size:12px; color:#85efc7 }
 .beats strong { color:#fff; margin-right:10px }
 .beats>div { position:relative; padding:0 0 20px 24px; border-left:1px solid #74719782 }

@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::model::Phase;
+use crate::model::{Activity, Phase};
 
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty()
@@ -110,34 +110,16 @@ pub struct Turn {
     pub id: String,
     pub phase: Phase,
     pub at: u64,
-    pub note: &'static str,
+    pub activity: Option<Activity>,
     pub duration_ms: Option<u64>,
-}
-
-impl Turn {
-    pub fn summary(&self) -> String {
-        let Some(elapsed) = self.duration_ms.filter(|_| self.phase != Phase::Running) else {
-            return self.note.to_owned();
-        };
-        let seconds = elapsed / 1000;
-        let time = match seconds {
-            0 => "不到 1 秒".to_owned(),
-            1..60 => format!("{seconds} 秒"),
-            60..3600 => format!("{} 分 {} 秒", seconds / 60, seconds % 60),
-            _ => format!("{} 小时 {} 分", seconds / 3600, seconds / 60 % 60),
-        };
-        match self.phase {
-            Phase::Completed => format!("执行用时 {time}"),
-            Phase::Interrupted => format!("已中断 · 用时 {time}"),
-            Phase::Failed => format!("失败 · 用时 {time}"),
-            Phase::Running => unreachable!(),
-        }
-    }
 }
 
 enum Event {
     Status(Turn),
-    Activity { id: String, label: &'static str },
+    Activity {
+        id: String,
+        activity: Option<Activity>,
+    },
 }
 
 fn decode(line: &[u8]) -> Option<Event> {
@@ -147,32 +129,28 @@ fn decode(line: &[u8]) -> Option<Event> {
     }
     let payload = msg.payload;
     let id = payload.turn_id.filter(|id| valid_id(id))?;
-    let (phase, note) = match payload.tag.as_str() {
-        "task_started" | "turn_started" => (Phase::Running, "正在处理任务"),
-        "turn_aborted" | "task_aborted" | "turn_interrupted" => {
-            (Phase::Interrupted, "本轮执行已中断")
-        }
-        "turn_failed" | "task_failed" => (Phase::Failed, "本轮执行失败"),
+    let phase = match payload.tag.as_str() {
+        "task_started" | "turn_started" => Phase::Running,
+        "turn_aborted" | "task_aborted" | "turn_interrupted" => Phase::Interrupted,
+        "turn_failed" | "task_failed" => Phase::Failed,
         "task_complete" | "turn_completed" | "task_completed" => match payload.status.as_deref() {
-            Some("failed" | "error") => (Phase::Failed, "本轮执行失败"),
-            Some("interrupted" | "cancelled" | "canceled") => {
-                (Phase::Interrupted, "本轮执行已中断")
-            }
-            Some("completed" | "success") | None => (Phase::Completed, "本轮执行已完成"),
+            Some("failed" | "error") => Phase::Failed,
+            Some("interrupted" | "cancelled" | "canceled") => Phase::Interrupted,
+            Some("completed" | "success") | None => Phase::Completed,
             _ => return None,
         },
         "item_completed" => {
-            let label = match payload.item?.tag.as_str() {
-                "CommandExecution" => "最近执行了命令",
-                "FileChange" => "最近更新了文件",
-                "McpToolCall" | "DynamicToolCall" => "最近调用了工具",
-                "WebSearch" => "最近进行了搜索",
-                "ImageView" => "最近查看了图片",
-                "AgentMessage" => "已更新任务进展",
-                "Reasoning" => "正在处理任务",
+            let activity = match payload.item?.tag.as_str() {
+                "CommandExecution" => Some(Activity::Command),
+                "FileChange" => Some(Activity::FileChange),
+                "McpToolCall" | "DynamicToolCall" => Some(Activity::Tool),
+                "WebSearch" => Some(Activity::Search),
+                "ImageView" => Some(Activity::Image),
+                "AgentMessage" => Some(Activity::Progress),
+                "Reasoning" => None,
                 _ => return None,
             };
-            return Some(Event::Activity { id, label });
+            return Some(Event::Activity { id, activity });
         }
         _ => return None,
     };
@@ -191,7 +169,7 @@ fn decode(line: &[u8]) -> Option<Event> {
         id,
         phase,
         at,
-        note,
+        activity: None,
         duration_ms: payload.duration_ms,
     }))
 }
@@ -207,12 +185,12 @@ impl Timeline {
     pub fn accept(&mut self, line: &[u8], baseline: u64) {
         let Some(event) = decode(line) else { return };
         let next = match event {
-            Event::Activity { id, label } => {
+            Event::Activity { id, activity } => {
                 if let Some(turn) = self.turns.last_mut()
                     && turn.phase == Phase::Running
                     && turn.id == id
                 {
-                    turn.note = label;
+                    turn.activity = activity;
                 }
                 return;
             }
@@ -269,7 +247,7 @@ mod tests {
         assert_eq!(timeline.turns.len(), 2);
         assert_eq!(timeline.turns[0].at, 4000);
         assert_eq!(timeline.turns[1].phase, Phase::Running);
-        assert_eq!(timeline.turns[1].note, "最近更新了文件");
+        assert_eq!(timeline.turns[1].activity, Some(Activity::FileChange));
     }
 
     #[test]
@@ -287,24 +265,19 @@ mod tests {
             assert!(timeline.reached_history);
             assert_eq!(timeline.turns[0].at, 2500);
             assert_eq!(timeline.turns[0].phase, phase);
-            assert!(!timeline.turns[0].note.contains("private"));
+            assert_eq!(timeline.turns[0].activity, None);
         }
     }
 
     #[test]
-    fn uses_recorded_duration_without_showing_messages() {
-        for (elapsed, expected) in [
-            (1, "不到 1 秒"),
-            (5_234, "5 秒"),
-            (138_123, "2 分 18 秒"),
-            (7_504_123, "2 小时 5 分"),
-        ] {
+    fn preserves_recorded_duration_for_localized_summaries() {
+        for elapsed in [0, 1, 5_234, 138_123, 7_504_123] {
             let mut timeline = Timeline::default();
             let line = format!(
                 r#"{{"type":"event_msg","payload":{{"type":"task_complete","turn_id":"a","completed_at":8000,"duration_ms":{elapsed},"last_agent_message":"private"}}}}"#
             );
             timeline.accept(line.as_bytes(), 0);
-            assert_eq!(timeline.turns[0].summary(), format!("执行用时 {expected}"));
+            assert_eq!(timeline.turns[0].duration_ms, Some(elapsed));
         }
     }
 

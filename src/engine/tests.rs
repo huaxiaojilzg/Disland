@@ -179,6 +179,40 @@ fn neko_greets_only_observed_successes_and_respects_persisted_preferences() {
 }
 
 #[test]
+fn switching_languages_keeps_the_same_tasks_and_preferences_even_when_offline() {
+    use crate::language::Locale;
+    let f = Fixture::new();
+    f.baseline();
+    f.name("未命名任务");
+    f.append(&format!("{HEADER}\n{START}\n{DONE}\n"));
+    let mut engine = f.engine();
+    engine.apply(Command::Refresh);
+    engine.apply(Command::ToggleTether);
+    engine.apply(Command::ToggleGreeting);
+    engine.apply(mark("work/a", true));
+    let first = engine.apply(mark("work/a", false));
+    fs::rename(f.root.join("sessions"), f.root.join("parked")).unwrap();
+    assert_eq!(engine.apply(Command::Refresh).health, Health::Offline);
+    for (choice, locale, value) in [
+        (Language::English, Locale::English, "en"),
+        (Language::Chinese, Locale::Chinese, "zh-CN"),
+        (Language::System, Language::System.resolve(), "system"),
+    ] {
+        let board = engine.apply(Command::SetLanguage(choice));
+        assert_eq!((board.language, board.locale), (choice, locale));
+        assert_eq!(board.tasks, first.tasks);
+        assert_eq!(board.tasks[0].title, "未命名任务");
+        assert!(board.tasks[0].kept_unread);
+        assert_eq!(board.shortlist, first.shortlist);
+        assert_eq!(serde_json::to_value(&board).unwrap()["language"], value);
+        assert!(!board.save_failed);
+        let restored = f.engine().apply(Command::Refresh);
+        assert_eq!(restored.language, choice);
+        assert!(restored.hide_tether && restored.mute_greeting);
+    }
+}
+
+#[test]
 fn first_run_baselines_history_and_never_writes_to_codex() {
     let f = Fixture::new();
     f.name("测试标题");
@@ -189,7 +223,7 @@ fn first_run_baselines_history_and_never_writes_to_codex() {
     assert_eq!(board.health, Health::Ready);
     assert_eq!(board.counts(), (0, 0));
     assert_eq!(board.tasks[0].title, "测试标题");
-    assert_eq!(board.tasks[0].note, "执行用时 4 秒");
+    assert_eq!(board.tasks[0].duration_ms, Some(4100));
     assert_eq!(board.tasks[0].kind, Kind::Read);
     assert!(!serde_json::to_string(&board).unwrap().contains("private"));
     assert_eq!(engine.apply(mark("work/a", false)).counts(), (0, 1));
@@ -209,7 +243,7 @@ fn partial_lines_renames_duplicates_and_new_turns_survive_restart() {
     assert!(engine.apply(Command::Refresh).tasks.is_empty());
     f.append("\n");
     let board = engine.apply(Command::Refresh);
-    assert_eq!(board.tasks[0].title, "未命名任务");
+    assert!(board.tasks[0].title.is_empty());
     assert_eq!(board.counts(), (1, 0));
     assert_eq!(engine.apply(mark("work/a", true)), board);
     assert_eq!(engine.apply(mark("unknown/id", true)), board);
@@ -295,6 +329,9 @@ fn damaged_settings_are_preserved_and_failed_writes_retry() {
     let mut engine = f.engine();
     assert!(engine.apply(Command::Refresh).save_failed);
     assert!(engine.apply(Command::ToggleGreeting).save_failed);
+    let board = engine.apply(Command::SetLanguage(Language::English));
+    assert!(board.save_failed);
+    assert_eq!(board.language, Language::English);
     assert_eq!(fs::read_to_string(&f.state).unwrap(), "broken");
 
     fs::remove_file(&f.state).unwrap();
