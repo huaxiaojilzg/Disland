@@ -177,13 +177,13 @@ h2 { font-size:21px; margin:0 0 10px; overflow-wrap:anywhere }
 .sample-row { padding:6px 0 10px; justify-content:space-between }
 .sample-row + .sample-row { border-top:1px solid var(--line); padding-top:10px }
 .check-button, .checks { padding:5px 15px }
-[data-view=settings] .option { padding-block:7px; line-height:1.35 }
+[data-view=settings] .option { padding-block:5px; line-height:1.35 }
 [data-view=settings] .option small { margin-top:1px }
 [data-view=settings] .option-label { margin-bottom:4px }
 [data-view=settings] .options+.option-label { margin-top:8px }
 [data-view=settings] .languages { margin-bottom:10px }
 .summary-checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:18px }
-.summary-checks .check { font-size:13px; gap:5px; border:0; padding:6px 0 }
+.summary-checks .check { font-size:13px; gap:5px; border:0; padding:4px 0 }
 @container (max-width:400px) {
   .summary-checks { grid-template-columns:1fr }
   .summary-checks .check + .check { border-top:1px solid var(--line) }
@@ -450,4 +450,38 @@ body:has(#flash:not([hidden])) #tether .happy { opacity:0 }
 [data-kind=battery] .level-value { color:#ffb583 }
 @container (max-width:310px) {
   .status-intro { align-items:flex-start; flex-direction:column; gap:5px }
+}
+
+/* Only occupy existing space. The overview's intrinsic size stays fixed. */
+.capture-slot { position:relative; container:capture-slot / inline-size }
+.capture-slot .snap { display:none; position:absolute; right:0; top:-16px; color:var(--green) }
+@container capture-slot (min-width:40px) {
+  .capture-slot .snap { display:inline-flex }
+}
+.option[data-action=captureSettings] .option-symbol, [data-capture=showButton] .option-symbol { background:#18765b }
+[data-view=captureSettings] { width:446px }
+.capture-scroll { max-height:clamp(78px,var(--height) - 76px,610px) }
+.capture-scroll [hidden] { display:none }
+.capture-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+.capture-actions button { background:var(--group); min-height:38px; padding:7px 6px; font-weight:500; font-size:14px }
+.capture-actions [data-capture=region] { color:#0e3022; background:#77edb5; font-weight:600 }
+.capture-actions [data-capture=region]:hover:not(:disabled) { background:#98f4cb }
+.capture-keys { display:flex; align-items:center; justify-content:space-evenly; gap:8px; flex-wrap:wrap; margin:12px 0 16px; color:var(--muted); font-size:12px }
+.capture-keys span { display:inline-flex; align-items:center; gap:5px; white-space:nowrap }
+.capture-keys svg { width:15px; height:15px; stroke-width:1.8 }
+.capture-keys kbd { padding:2px 5px; border-radius:5px; background:var(--group); color:#e4e8ec; font:inherit; font-size:11px }
+.capture-scroll .option { padding-block:10px }
+.capture-scroll .options { margin:10px 0 }
+.capture-shortcut .notice-info { margin:0 14px 11px; font-size:13px; line-height:1.5 }
+.capture-row { display:flex; gap:8px; align-items:center; padding:11px 14px; flex-wrap:wrap }
+.capture-row > span { margin-right:auto; font-weight:500 }
+.capture-row .chip { color:var(--accent); font-size:14px; min-height:32px }
+.capture-row [aria-pressed=true] { color:var(--green) }
+.capture-row [data-capture=clear] { color:var(--muted); font-size:13px }
+.capture-scroll .conflict { color:var(--warning) }
+.capture-scroll .capture-privacy { margin:10px 12px 4px; font-size:13px }
+#pin-actions [data-capture=closeAll] { color:#ffb3ab }
+@container (max-width:320px) {
+  .capture-actions { grid-template-columns:1fr }
+  .capture-row > span { width:100% }
 }

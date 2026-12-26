@@ -3,6 +3,14 @@
 let copy, product;
 const taskTitle = task => task.title || copy.untitled;
 const paths = {
+  capture:'M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4M9 21H5a2 2 0 0 1-2-2v-4M8 8h8v8H8z',
+  monitor:'M3 5h18v12H3zM8 21h8m-4-4v4',
+  clipCopy:'M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z',
+  save:'M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4',
+  pin:'M13 3l8 8M14 4 8 9H5l-1 1 10 10 1-1v-3l5-6M9 15l-6 6',
+  hide:'M3 3l18 18M9 5q7-2 13 7l-3 4M6 6l-4 6q6 10 14 6M9 10a3 3 0 0 0 5 4',
+  pointer:'M4 3l17 8-7 2 4 7-3 2-4-7-5 5z',
+  close:'M5 5l14 14M5 19 19 5',
   privacy: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
   signals:'M3 12h4l3-8 4 16 3-8h4',
   volume:'M3 9v6h4l5 4V5L7 9H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
@@ -261,7 +269,7 @@ function quickView(compact) {
     `<div class="privacy-line">${revealing ? product.temporary : product.private}${revealButton()}</div>` : '';
   return `<div class="bar">${brand()}
     <div class="counts">${kinds.map(k => `<button data-list="${k}" aria-label="${product.filterCount(copy.status[k],count(k))}">${badge(k)}</button>`).join('')}</div>
-    <span class="stretch"></span>${noticeButton()}${more()}${settings()}${collapse()}
+    <span class="stretch capture-slot">${captureButton()}</span>${noticeButton()}${more()}${settings()}${collapse()}
   </div>${warningBar()}${taskAlerts(shown)}${cards}${privacy}${!shown.length ? emptyView() : ''}`;
 }
 
@@ -307,7 +315,7 @@ function settingsView() {
       ${option('toggleTether','pull',copy.tether,copy.tetherHint)}
       ${option('toggleGreeting','paw',copy.greeting,copy.greetingHint)}
     </div>
-    <div class="option-label">${copy.notice.alerts}</div>
+    <div class="option-label">${copy.capture.tools}</div>
     <div class="options">
       <button class="option" data-action="notificationSettings" aria-label="${copy.notice.settings}">
         <span class="option-symbol">${icon('bell')}</span>
@@ -315,6 +323,9 @@ function settingsView() {
       <button class="option" data-action="system" aria-label="${copy.signals.title}">
         <span class="option-symbol">${icon('signals')}</span>
         <span>${copy.signals.title}<small id="system-status"></small></span>${icon('arrow')}</button>
+      <button class="option" data-action="captureSettings" aria-label="${copy.capture.title}">
+        <span class="option-symbol">${icon('capture')}</span>
+        <span>${copy.capture.title}<small id="capture-status"></small></span>${icon('arrow')}</button>
     </div>
     <div class="option-label">${product.local}</div>
     <button class="support check-button" data-action="diagnose" aria-label="${product.support}" aria-describedby="check-summary">
@@ -381,6 +392,8 @@ matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',syncBrea
 function render(focusSelector, animate=false) {
   if (!board) return;
   const screen = current();
+  const hadCaptureFocus = document.activeElement?.matches('.capture-slot button');
+  if (screen.view!=='captureSettings') recordingShortcut = false;
   if (board.demo || screen.view !== 'compact') silence();
   else if (board.muteGreeting) endGreeting();
   setHandle();
@@ -401,6 +414,8 @@ function render(focusSelector, animate=false) {
     content.innerHTML = confirmView(screen.restore);
   } else if (screen.view === 'preview') {
     content.innerHTML = previewView(screen.summary);
+  } else if (screen.view === 'captureSettings') {
+    renderCapture(screen);
   } else if (screen.view === 'system') {
     renderSystem(screen);
   } else if (noticeViews.includes(screen.view)) {
@@ -418,6 +433,7 @@ function render(focusSelector, animate=false) {
     }
     content.querySelector('#notice-status').textContent = noticeStatus();
     content.querySelector('#system-status').textContent = systemSummary();
+    content.querySelector('#capture-status').textContent = captureSummary();
     content.querySelector('[data-action=toggleTether]').setAttribute('aria-checked',String(!board.hideTether));
     content.querySelector('[data-action=toggleGreeting]').setAttribute('aria-checked',String(!board.muteGreeting));
     content.querySelector('[data-action=toggleTitles]').setAttribute('aria-checked',String(board.showTitles === true));
@@ -440,6 +456,7 @@ function render(focusSelector, animate=false) {
     target?.focus({preventScroll:true});
     if (target && animate) target.scrollIntoView({block:'nearest'});
   }
+  if (hadCaptureFocus && screen.view==='overview') focusCapture();
   measure();
   syncBreathing();
 }
@@ -452,7 +469,7 @@ function rememberPosition() {
 
 function focusKey() {
   const data = document.activeElement?.dataset;
-  for (const key of ['task','open','filter','list','action','language','system','sender','mode','notice','notify','duration','group']) {
+  for (const key of ['task','open','filter','list','action','language','system','capture','delay','sender','mode','notice','notify','duration','group']) {
     if (data?.[key]) return `[data-${key}="${CSS.escape(data[key])}"]`;
   }
 }
@@ -609,9 +626,9 @@ island.addEventListener('click', event => {
   const screen = current();
   rememberPosition();
   adoptPending();
-  if (['settings','more','diagnose','preview','reset','restore','demo','system'].includes(action) || task || list) stopReveal();
+  if (['settings','more','diagnose','preview','reset','restore','demo','system','captureSettings'].includes(action) || task || list) stopReveal();
   if (noticeViews.includes(action)) stopReveal();
-  if (systemClick(button) || notificationClick(button)) return;
+  if (captureClick(button) || systemClick(button) || notificationClick(button)) return;
   if (open) {
     if (opening || board.demo || !visibleTitles() || !clicked) return;
     opening = {id:open, origin:screen};
@@ -711,6 +728,7 @@ function setArea(width,height) {
 }
 
 document.addEventListener('keydown', event => {
+  if (captureKey(event)) return;
   if (event.key === 'Escape') { if (drag) cancelPull(); else goBack(); }
   if (event.key === 'F5') {
     event.preventDefault();
@@ -739,6 +757,6 @@ function hidePrivateContent() {
 }
 window.addEventListener('blur', hidePrivateContent);
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidePrivateContent(); });
-window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, inspected, system,
+window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, inspected, system, capture,
   silence() { silence(); hidePrivateContent(); }});
 send({type:'ready',outline:kittenOutline()});

@@ -43,6 +43,7 @@ pub enum Command {
     ToggleGreeting,
     Notifications(crate::notifications::Preferences),
     System(crate::system::Preferences),
+    Capture(crate::capture::Preferences),
     Stop,
 }
 
@@ -211,6 +212,7 @@ impl Engine {
                 | Command::ToggleTether
                 | Command::ToggleGreeting
                 | Command::Notifications(_)
+                | Command::Capture(_)
                 | Command::System(_)
                 | Command::Titles(false)
         );
@@ -222,6 +224,8 @@ impl Engine {
                     match Settings::load(&self.state_file) {
                         Ok(mut settings) => {
                             settings.show_titles = Some(false);
+                            // A repaired task profile must not register an old global key.
+                            settings.capture = self.settings.capture;
                             self.reload(settings);
                             self.dirty = true;
                         }
@@ -256,6 +260,12 @@ impl Engine {
             Command::ToggleGreeting => {
                 self.settings.mute_greeting = !self.settings.mute_greeting;
                 self.dirty = true;
+            }
+            Command::Capture(options) => {
+                if options.valid() && self.settings.capture != options {
+                    self.settings.capture = options;
+                    self.dirty = true;
+                }
             }
             Command::System(options) => {
                 self.settings.system = options;

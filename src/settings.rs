@@ -19,6 +19,8 @@ pub enum Recovery {
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "load_capture")]
+    pub capture: crate::capture::Preferences,
     /// Missing in legacy files. Show only counts until an explicit choice.
     pub show_titles: Option<bool>,
     #[serde(deserialize_with = "load_language")]
@@ -52,6 +54,16 @@ fn load_extensions<'de, D: Deserializer<'de>>(
 fn load_language<'de, D: Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
     Ok(Language::deserialize(value).unwrap_or_default())
+}
+
+fn load_capture<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<crate::capture::Preferences, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(crate::capture::Preferences::deserialize(value)
+        .ok()
+        .filter(|options| options.valid())
+        .unwrap_or_default())
 }
 
 fn load_system<'de, D: Deserializer<'de>>(
@@ -203,9 +215,10 @@ impl Settings {
         };
         // A restore must not silently opt into exposing titles.
         replacement.show_titles = Some(false);
-        // Task recovery must not re-enable Windows notifications or system
-        // sensors, or change the language used to confirm it.
+        // Never re-enable a global shortcut, Windows notifications or system
+        // sensors from a backup, or change the language used to confirm it.
         replacement.language = self.language;
+        replacement.capture = self.capture;
         replacement.system = self.system;
         replacement.notifications.clone_from(&self.notifications);
         // Do not resurrect opt-ins from an older backup. Keep only extensions
@@ -238,6 +251,27 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkeys_are_opt_in_and_corrupt_capture_settings_are_isolated() {
+        for value in [
+            serde_json::json!(null),
+            serde_json::json!({"delay":4}),
+            serde_json::json!({"path":"file"}),
+            serde_json::json!({"shortcut":{"key":65,"ctrl":false,"alt":false,"shift":true}}),
+            serde_json::json!({"shortcut":{"key":123,"ctrl":true,"alt":false,"shift":true}}),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({
+                "language":"en","marks":{"demo":true},"system":{"volume":true},"capture":value
+            }))
+            .unwrap();
+            assert_eq!(settings.capture, Default::default());
+            assert!(settings.system.volume && settings.marks["demo"]);
+            assert_eq!(settings.language, Language::English);
+        }
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.capture.shortcut.is_none() && old.capture.exclude_history);
+    }
 
     #[test]
     fn invalid_notification_preferences_preserve_tasks_and_fail_closed() {

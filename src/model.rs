@@ -113,6 +113,8 @@ pub struct Board {
     pub notifications: crate::notifications::Preferences,
     #[serde(skip)]
     pub system: crate::system::Preferences,
+    #[serde(skip)]
+    pub capture: crate::capture::Preferences,
     pub health: Health,
     pub last_sync: Option<u64>,
     pub report: Report,
@@ -215,6 +217,7 @@ impl Board {
             mute_greeting: settings.mute_greeting,
             notifications: settings.notifications.clone(),
             system: settings.system,
+            capture: settings.capture,
             ..Self::default()
         }
     }

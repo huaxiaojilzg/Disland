@@ -162,6 +162,20 @@
         const task=items.find(t=>t.id===msg.id);
         if(msg.type==='ready') {
           reset(); fit(); paint(); showMessages(); showSystem(); notify({ready:true});
+        } else if(msg.type==='capture') {
+          const {kind,on,shortcut,seconds}=msg.command;
+          if (['region','screen'].includes(kind)) {
+            note('截图编辑器仅在 Windows 客户端中打开。演示不会读取屏幕或剪贴板。');
+          } else {
+            const state=structuredClone(captureState);
+            if (kind==='delay') state.prefs.delay=seconds;
+            if (kind==='shortcut') {
+              state.prefs.shortcut=shortcut;
+              state.registered=!!shortcut;
+            }
+            if (kind==='showButton' || kind==='excludeHistory') state.prefs[kind]=on;
+            window.disland.capture(state);
+          }
         } else if(msg.type==='system') {
           toggleSensor(msg.setting,msg.on);
         } else if(msg.type==='notification') {
@@ -242,6 +256,7 @@
   <script src="../../../ui/support.js"></script>
   <script src="../../../ui/alerts.js"></script>
   <script src="../../../ui/system.js"></script>
+  <script src="../../../ui/capture.js"></script>
   <script src="../../../ui/island.js"></script>
 </body>
 </html>

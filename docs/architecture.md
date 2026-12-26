@@ -16,6 +16,7 @@ CODEX_HOME
   Windows 消息循环 ──── WebView2 本地页面
       │                     │
       ├── 窗口与托盘          └── 查看结果、切换已读、布局、菜单、打开任务
+      ├── 截图控制器 → 按需取图 → 原生选区和标注 → 复制、PNG 或桌面贴图
       └── 核对当前任务 → Shell 打开会话 → UI 自动化确认 → 结果返回页面
 ```
 
@@ -71,6 +72,19 @@ CODEX_HOME
 - [其他来源](../src/desktop/system/sensors.rs)通过 GetSystemPowerStatus 取电源状态，通过 [NetworkInformation](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation.getinternetconnectionprofile) 取默认连接，响应 NetworkStatusChanged。收到 [设备广播](https://learn.microsoft.com/en-us/windows/win32/devio/dbt-devnodes-changed) 后重新枚举 USB 设备接口。蓝牙只查询本机已连接的经典音频设备，禁止主动发现，使用会话内散列识别变化。经典枚举失败时，工作线程用 WinRT 读取[蓝牙开关状态](https://learn.microsoft.com/en-us/uwp/api/windows.devices.radios.radiostate)，最多等 250 毫秒。开关状态不参与连接数比较，恢复时重新建立基线。蓝牙和无法订阅的网络每 2 秒补读，已启用来源每 12 秒校正。
 - [系统页面](../ui/system.js)与[通知](../ui/alerts.js)共用一个提醒区。合并同类变化，上限五条待显示，等待超过 6.5 秒不再展示。图标、文案和读数在显示时生成。撤销通知访问、关闭来源、勿扰、展开、全屏或恢复会清除相应待显示项。不会改写 Codex 已读状态。
 
+## 截图、标注与桌面贴图
+
+- **入口与偏好**　[托盘](../src/desktop/tray.rs)、[速览和设置](../ui/capture.js)及可选的[全局热键](../src/desktop/capture/hotkey.rs)共用[截图控制器](../src/desktop/capture/mod.rs)。WebView 只收发限定命令、设置、贴图数量和活动状态，不能指定图像、文件路径或 HWND。`capture` 偏好跟随已有工作线程写入 `state.json`。损坏的截图偏好独立回退，任务重置、还原及重试保留当前偏好。更改热键先注册新组合再释放旧组合。诊断命令不创建窗口、不注册热键。
+- **会话与焦点**　同一时间只允许一次截图，Codex 跳转和通知授权期间拒绝触发。开始时结束临时标题授权，取消拉绳和问候，隐藏主窗与已有贴图。倒计时结束后检查隐藏结果。[消息循环](../src/desktop/mod.rs)继续接收任务、通知与系统事件，只更新最新状态，不排队补弹。成功后收起，取消后恢复原视图并复核全屏状态。倒计时结束时，若 Windows 暂缓切换前台且原窗口仍在前台，编辑器最多等待 30 秒接受单击或框选。已经激活后外部失焦、拓扑变化、锁屏、挂起和超时会结束编辑。锁屏与挂起分别记录，只有两者都解除才允许重新显示。
+- **取图与内存**　[后台线程](../src/desktop/capture/worker.rs)首次有任务时启动，队列有界。每次会话有独立取消标识，迟到的图像不会重新打开编辑器。[取图层](../src/desktop/capture/backend.rs)同步桌面合成后记录可见窗口边界与顺序，跳过本进程窗口，不取标题。通过 [UOI_IO](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getuserobjectinformationw) 检查当前线程桌面能否接收输入。逐屏使用 [BitBlt](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-bitblt) 写入自上而下的 32 位 DIB。取图只发生在主动请求时，多屏帧可能有轻微时间差。冻结帧合计与单张输出分别限制在 192 MiB，单边最多 32,768 像素。这些限制按像素计算，编码、临时副本及窗口表面另占内存。
+- **窗口吸附**　按冻结时的层叠顺序查找鼠标下的窗口。对使用 [Win32 裁剪区域](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowrgn)的浮窗，记录实际边界和组成区域的矩形，鼠标穿过留白或镂空时可选中下层窗口。超过 512 个矩形或读取形状失败时退回区域外框，无显式裁剪区域时使用窗口边界。最终图像仍是矩形范围内的桌面像素。
+- **选区与编辑**　[几何和像素操作](../src/capture/)使用有符号物理像素，右边界和下边界不包含在矩形内。每屏一个原生遮罩，DPI 只影响交互控件。选区与显示器边缘相邻时，按实际可见屏幕的并集判断末尾像素，支持错位屏幕和负坐标。第一次提交标注只保留各屏与选区相交的区域。导出时才拼接，屏幕空隙填不透明黑色。[编辑器](../src/desktop/capture/editor.rs)使用原生按钮和多行 EDIT，背景按屏缓存。历史保存最近 100 条对象或裁剪变更，不存整帧。每张图最多 512 个标注，每笔最多 8,192 个点。
+- **交互设计**　参考 [Flameshot 的工具切换与滚轮](https://flameshot.org/docs/guide/key-bindings/)、[ShareX 的标注编辑](https://getsharex.com/docs/image-editor)和[贴图操作](https://getsharex.com/docs/pin-to-screen)，以及 [Snow Shot 的悬浮工具栏](https://snowshot.top/)。[工具栏](../src/desktop/capture/toolbar.rs)将绘图、隐私处理、历史操作和输出分组。颜色和大小随工具或已选对象变化，优先在选区外排列，窄屏按组换行。每个图标对应带中英文名称的原生按钮，支持悬停、Tab 聚焦和键盘激活。[图标](../src/desktop/capture/toolbar/icons.rs)用原生绘图接口绘制并按状态缓存，缓存不含用户像素。画布与按钮单独解除输入法关联，[多行输入框](../src/desktop/capture/editor/text.rs)保留中文输入和候选窗口。
+- **输出与隐私**　[Direct2D 和 DirectWrite](../src/desktop/capture/render.rs)复用预览与 WIC 合成逻辑。遮挡按源像素向外取整，马赛克避开已遮挡采样点，合成后直接覆盖遮挡区的 BGRA 字节。[输出层](../src/desktop/capture/output.rs)只接收单层图像。复制先准备 CF_DIBV5、PNG 和可选的[历史排除标识](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats)，限次重试打开剪贴板。启用排除时必须先成功写入标识。清空后若写入失败无法保证恢复旧内容，编辑器保留。保存经原生对话框确认，在目标目录写临时文件并替换。取消或关闭时检查会话标识并清理临时资源。
+- **贴图**　[贴图窗口](../src/desktop/capture/pins.rs)只拥有合成图，使用不激活的分层置顶工具窗口。`UpdateLayeredWindow` 管理显示与不透明度，`WS_EX_TRANSPARENT` 控制穿透，托盘可定位、恢复和关闭。同一时刻只有一张贴图显示悬浮栏。拖动、隐藏、穿透、继续标注或关闭时释放悬浮栏和离开检测计时器。原图合计最多 128 MiB、24 张，不淘汰旧图。继续标注只在新图合成并显示成功后替换原图。退出释放热键、会话通知注册、定时器、窗口、工作线程及帧。
+
+依赖沿用现有 Windows 绑定，增加图形、剪贴板、窗口与会话相关模块。`windows-numerics` 提供 Direct2D 使用的二维向量，复用锁文件中的版本。测试额外启用进程资源统计与窗口打印。没有增加运行时服务、管理员权限或安装步骤。
+
 ## 界面语言
 
 - `state.json` 中的 `language` 取值为 `system`、`zh-CN` 或 `en`。旧配置缺失或无法识别该字段时使用 `system`，保留其他偏好和阅读记录。来自页面的未知语言请求会被拒绝。
@@ -105,4 +119,4 @@ CODEX_HOME
 | 4 | 原生浮窗 | 顶边贴合工作区，最多三列。快速往返不改变窗口高度，释放后绳外空白可点击。后台不抢焦点，支持全屏避让、托盘操作和退出 |
 | 5 | 集成验证 | Windows 上构建发布版，以隔离数据检查首次连接、示例、遮挡、诊断、还原、续跑、问候、重启和跳转失败。双语布局与交互可用[产品回归](../scripts/test-product-ui.cjs)复验，真实跳转需用获准测试的会话验证 |
 
-通知接入、权限撤销和真实设备操作须在隔离的签名测试环境复验。检查方式和局限见[使用说明](../README.md)。
+[原生截图测试](../src/desktop/capture/tests.rs)在独立桌面使用合成像素，覆盖负坐标跨屏、缩放、遮挡、输出、贴图与窗口释放。[实机测试](../src/desktop/capture/tests/interactive.rs)经环境变量显式开启，截取交互桌面并逐像素校验测试画布，只输出已核对的样本选区。实际写剪贴板需单独启用。[窗口回归](../scripts/test-windows.ps1)的 `-ScreenshotFlow` 覆盖速览入口和系统对话框。通知接入、权限撤销和真实设备操作须在隔离的签名测试环境复验。检查方式和局限见[使用说明](../README.md)。
