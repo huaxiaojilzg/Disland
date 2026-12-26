@@ -110,7 +110,7 @@ function updateGreeting() {
 }
 
 function greet(count) {
-  if (!count || board.demo || board.muteGreeting || drag || !flash.hidden ||
+  if (!count || board.demo || captureState.active || board.muteGreeting || drag || !flash.hidden ||
       document.hidden || current().view !== 'compact' || areaHeight < 180) return;
   // Consecutive completions update the same badge, never queue a parade.
   const now = performance.now();

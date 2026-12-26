@@ -33,7 +33,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_DEVICECHANGE => {
                 PostMessageW(hwnd, super::DEVICES_CHANGED, 0, 0);
             }
+            WM_WTSSESSION_CHANGE if matches!(wp as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) => {
+                PostMessageW(
+                    hwnd,
+                    super::SESSION,
+                    usize::from(wp as u32 == WTS_SESSION_LOCK),
+                    0,
+                );
+            }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_POWERBROADCAST => {
+                if msg == WM_POWERBROADCAST && wp as u32 == PBT_APMSUSPEND {
+                    PostMessageW(hwnd, super::SUSPEND, 0, 0);
+                }
                 if msg == WM_POWERBROADCAST
                     && matches!(
                         wp as u32,
@@ -45,7 +56,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if msg == WM_POWERBROADCAST && wp as u32 == PBT_APMPOWERSTATUSCHANGE {
                     PostMessageW(hwnd, super::POWER_CHANGED, 0, 0);
                 }
-                PostMessageW(hwnd, METRICS, 0, 0);
+                PostMessageW(
+                    hwnd,
+                    METRICS,
+                    usize::from(matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED)),
+                    0,
+                );
             }
             WM_CLOSE | WM_DESTROY => {
                 PostQuitMessage(0);

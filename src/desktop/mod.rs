@@ -1,3 +1,4 @@
+mod capture;
 mod client;
 mod links;
 mod notifications;
@@ -40,6 +41,8 @@ const RESTORE_TRAY: u32 = WM_APP + 6;
 const RESUME: u32 = WM_APP + 7;
 const DEVICES_CHANGED: u32 = WM_APP + 8;
 const POWER_CHANGED: u32 = WM_APP + 9;
+const SESSION: u32 = WM_APP + 10;
+const SUSPEND: u32 = WM_APP + 11;
 const TIMER: usize = 1;
 const CHECK_FOCUS: usize = 2;
 const SETTLE_REGION: usize = 3;
@@ -98,6 +101,7 @@ fn html() -> String {
         .replace("/* companion.js */", include_str!("../../ui/companion.js"))
         .replace("/* alerts.js */", include_str!("../../ui/alerts.js"))
         .replace("/* system.js */", include_str!("../../ui/system.js"))
+        .replace("/* capture.js */", include_str!("../../ui/capture.js"))
         .replace("/* island.js */", include_str!("../../ui/island.js"))
 }
 
@@ -155,6 +159,9 @@ enum PageEvent {
     Notification {
         command: notifications::Action,
     },
+    Capture {
+        command: capture::Request,
+    },
     Menu,
     Refresh,
 }
@@ -165,6 +172,7 @@ enum Update {
     Opened(links::Outcome),
     Notifications(notifications::Event),
     System(system::Sample),
+    Capture(capture::Completion),
 }
 
 struct PendingOpen {
@@ -206,6 +214,10 @@ struct App<'a> {
     worker: &'a Worker,
     center: notifications::Center,
     system: system::Panel,
+    capture: capture::Controller,
+    capture_status: Option<capture::Status>,
+    suppressed: bool,
+    ignore_blur_until: Instant,
     opener: links::Opener,
     opening: Option<PendingOpen>,
     force_hide: bool,
@@ -218,13 +230,63 @@ struct App<'a> {
 }
 
 impl App<'_> {
+    fn capture_blocked(&self) -> bool {
+        self.opening.is_some() || self.center.status == notifications::Status::Requesting
+    }
+
+    fn sync_capture(&mut self) {
+        let suppressed = self.capture.suppressed();
+        if self.suppressed != suppressed {
+            self.suppressed = suppressed;
+            unsafe {
+                KillTimer(self.hwnd, CHECK_FOCUS);
+            }
+            self.ignore_blur_until = Instant::now() + Duration::from_millis(180);
+            if suppressed {
+                self.hidden = true;
+                // While capturing, page commands (including conceal) are ignored.
+                self.center.conceal();
+                if self.reveal {
+                    self.reveal = false;
+                    self.send_tasks(0);
+                }
+                if self.ready {
+                    let _ = self
+                        .webview
+                        .evaluate_script("window.disland.cancelPull(); window.disland.silence()");
+                }
+                unsafe {
+                    ShowWindow(self.hwnd, SW_HIDE);
+                }
+            } else {
+                self.place();
+                self.send_tasks(0);
+                self.send_notifications(&[]);
+                self.send_system(&[]);
+            }
+        }
+        let status = self.capture.status();
+        if self.ready
+            && self.capture_status != Some(status)
+            && let Ok(json) = serde_json::to_string(&status)
+        {
+            self.capture_status = Some(status);
+            let _ = self
+                .webview
+                .evaluate_script(&format!("window.disland.capture({json})"));
+        }
+    }
+
+    fn can_alert(&self) -> bool {
+        self.ready && !self.hidden && !self.capture.suppressed() && self.compact()
+    }
+
     fn send_system(&self, changes: &[crate::system::Change]) {
         if !self.ready {
             return;
         }
         let changes = if !changes.is_empty()
-            && !self.hidden
-            && self.compact()
+            && self.can_alert()
             && self.system.may_alert()
             && notifications::shell_allows_alerts()
             && !self.screen.covered(self.hwnd)
@@ -246,8 +308,7 @@ impl App<'_> {
             return;
         }
         let arrivals = if !arrivals.is_empty()
-            && !self.hidden
-            && self.compact()
+            && self.can_alert()
             && self.center.may_alert()
             && !self.screen.covered(self.hwnd)
         {
@@ -324,7 +385,8 @@ impl App<'_> {
     }
 
     fn send_tasks(&self, completions: usize) {
-        let reveal = self.reveal && !self.compact() && !self.force_hide;
+        let reveal =
+            self.reveal && !self.compact() && !self.force_hide && !self.capture.suppressed();
         if self.ready
             && let Some(board) = &self.board
             && let Ok(json) = board.page_json(self.force_hide, reveal)
@@ -359,6 +421,9 @@ impl App<'_> {
     }
 
     fn place(&mut self) {
+        if self.capture.suppressed() {
+            return;
+        }
         if let Some(layout) = self.layout {
             self.hidden = self.screen.covered(self.hwnd);
             if self.hidden && self.ready {
@@ -380,9 +445,18 @@ impl App<'_> {
     }
 
     fn menu(&mut self) {
+        if self.capture.suppressed() {
+            if self.capture.waiting() {
+                self.capture.cancel();
+            }
+            return;
+        }
+        let point = self.capture.trigger_point();
+        let previous = unsafe { GetForegroundWindow() };
         let initial = Board::default();
         let board = self.board.as_ref().unwrap_or(&initial);
-        let Some(choice) = tray::menu(self.hwnd, board, self.screen, self.compact()) else {
+        let Some(choice) = tray::menu(self.hwnd, board, self.screen, self.compact(), &self.capture)
+        else {
             return;
         };
         match choice {
@@ -396,6 +470,12 @@ impl App<'_> {
             }),
             Choice::More => self.root_view("list"),
             Choice::Settings => self.root_view("settings"),
+            Choice::CaptureSettings => self.root_view("captureSettings"),
+            Choice::Capture(full) => {
+                self.capture
+                    .start(full, self.capture_blocked(), point, previous)
+            }
+            Choice::Manage(action) => self.capture.manage(action),
             Choice::HideTitles => self.titles(false),
             Choice::Refresh => {
                 self.center.refresh(false);
@@ -416,7 +496,26 @@ impl App<'_> {
     }
 
     fn update(&mut self, update: Update) {
+        if self.capture.suppressed()
+            && let Update::Page(page) = &update
+            && !matches!(page, PageEvent::Ready { .. } | PageEvent::Layout { .. })
+        {
+            return;
+        }
         match update {
+            Update::Capture(completion) => {
+                if self.capture.complete(completion) {
+                    self.root_view("compact");
+                }
+            }
+            Update::Page(PageEvent::Capture { command }) => {
+                if self.ready && self.board.is_some() {
+                    if let Some(prefs) = self.capture.request(command, self.capture_blocked()) {
+                        let _ = self.worker.sender.send(Command::Capture(prefs));
+                    }
+                    self.capture_status = None;
+                }
+            }
             Update::Notifications(_) | Update::Page(PageEvent::Notification { .. }) => {
                 self.notification_update(update)
             }
@@ -435,7 +534,9 @@ impl App<'_> {
                 self.send_system(&[]);
             }
             Update::Tasks(board) => {
+                self.capture.locale(board.locale);
                 if self.board.is_none() {
+                    self.capture.restore(board.capture);
                     self.center.restore(board.notifications.clone());
                     self.system.configure(board.system);
                     self.send_system(&[]);
@@ -444,7 +545,7 @@ impl App<'_> {
                 let completions = self
                     .board
                     .as_ref()
-                    .filter(|_| self.ready && !self.hidden && self.compact())
+                    .filter(|_| self.can_alert())
                     .map_or(0, |previous| board.completions_since(previous));
                 if board.storage.is_some() || board.demo {
                     self.reveal = false;
@@ -594,10 +695,12 @@ impl App<'_> {
         let started = Instant::now();
         let mut msg = MSG::default();
         loop {
+            self.sync_capture();
             // IPC callbacks on this thread and snapshots from the data thread
             // use the same queue. Drain even if a nested native loop consumed WAKE.
             while let Ok(update) = receiver.try_recv() {
                 self.update(update);
+                self.sync_capture();
             }
             let result = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };
             if result == -1 {
@@ -606,9 +709,20 @@ impl App<'_> {
             if result == 0 {
                 return Ok(());
             }
+            if self.capture.handle(&msg, self.capture_blocked()) {
+                continue;
+            }
             if msg.hwnd == self.hwnd {
                 match msg.message {
                     WAKE => continue,
+                    SESSION => {
+                        self.capture.session_change(msg.wParam != 0);
+                        continue;
+                    }
+                    SUSPEND => {
+                        self.capture.power_change(true);
+                        continue;
+                    }
                     DEVICES_CHANGED => {
                         self.system.refresh(system::Signal::Devices);
                         continue;
@@ -618,6 +732,7 @@ impl App<'_> {
                         continue;
                     }
                     RESUME => {
+                        self.capture.power_change(false);
                         self.center.refresh(true);
                         self.system.configure(self.system.prefs);
                         self.send_system(&[]);
@@ -637,12 +752,17 @@ impl App<'_> {
                                 "WebView2 did not load",
                             ));
                         }
-                        if self.layout.is_some() && self.hidden != self.screen.covered(self.hwnd) {
+                        self.capture.refresh();
+                        if !self.capture.suppressed()
+                            && self.layout.is_some()
+                            && self.hidden != self.screen.covered(self.hwnd)
+                        {
                             self.place();
                         }
                         continue;
                     }
                     METRICS => {
+                        self.capture.metrics(msg.wParam != 0);
                         if let Some(screen) =
                             Screen::read(self.screen.handle).or_else(Screen::primary)
                         {
@@ -652,6 +772,17 @@ impl App<'_> {
                         continue;
                     }
                     TRAY_MESSAGE => {
+                        if self.capture.suppressed() {
+                            if self.capture.waiting()
+                                && matches!(
+                                    msg.lParam as u32,
+                                    WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU
+                                )
+                            {
+                                self.capture.cancel();
+                            }
+                            continue;
+                        }
                         match msg.lParam as u32 {
                             WM_RBUTTONUP | WM_CONTEXTMENU => self.menu(),
                             WM_LBUTTONUP => {
@@ -669,10 +800,15 @@ impl App<'_> {
                         continue;
                     }
                     ACTIVATE => {
-                        self.root_view("overview");
+                        if !self.capture.suppressed() {
+                            self.root_view("overview");
+                        }
                         continue;
                     }
                     BLUR => {
+                        if self.capture.suppressed() || Instant::now() < self.ignore_blur_until {
+                            continue;
+                        }
                         // UIA/WebView focus transfers can briefly deactivate
                         // the host. Recheck once the new owner has settled.
                         unsafe {
@@ -684,7 +820,10 @@ impl App<'_> {
                         unsafe {
                             KillTimer(self.hwnd, CHECK_FOCUS);
                         }
-                        if unsafe { GetForegroundWindow() } != self.hwnd && self.ready {
+                        if !self.capture.suppressed()
+                            && unsafe { GetForegroundWindow() } != self.hwnd
+                            && self.ready
+                        {
                             let _ = self.webview.evaluate_script("window.disland.cancelPull()");
                             if self.reveal {
                                 self.reveal = false;
@@ -750,6 +889,8 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Startup> {
     let center = notifications::Center::new(move |event| forward(Update::Notifications(event)));
     let forward = notify.clone();
     let system = system::Panel::new(move |sample| forward(Update::System(sample)));
+    let forward = notify.clone();
+    let capture = capture::Controller::new(hwnd, move |c| forward(Update::Capture(c)));
     let mut context = WebContext::new(Some(web_data));
     // WebView2 reports NavigateToString as a data URI at navigation start,
     // then exposes about:blank as the document URL. Never allow a second page.
@@ -788,6 +929,10 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Startup> {
         worker: &worker,
         center,
         system,
+        capture,
+        capture_status: None,
+        suppressed: false,
+        ignore_blur_until: Instant::now(),
         opener,
         opening: None,
         force_hide: false,
@@ -862,6 +1007,38 @@ mod tests {
             serde_json::from_str::<PageEvent>(json),
             Ok(PageEvent::Mark { read: true, .. })
         ));
+    }
+
+    #[test]
+    fn capture_ipc_cannot_inject_an_image_path_or_native_handle() {
+        for command in [
+            r#"{"kind":"region"}"#,
+            r#"{"kind":"screen"}"#,
+            r#"{"kind":"shortcut","shortcut":{"ctrl":true,"alt":false,"shift":true,"key":75}}"#,
+            r#"{"kind":"delay","seconds":5}"#,
+            r#"{"kind":"excludeHistory","on":true}"#,
+        ] {
+            let json = format!(r#"{{"type":"capture","command":{command}}}"#);
+            assert!(matches!(
+                serde_json::from_str::<PageEvent>(&json),
+                Ok(PageEvent::Capture { .. })
+            ));
+        }
+        for command in [
+            r#"{"kind":"region","path":"test.png"}"#,
+            r#"{"kind":"screen","hwnd":42}"#,
+            r#"{"kind":"copy","pixels":[1,2]}"#,
+            r#"{"kind":"pin","data":"data:image/png"}"#,
+            r#"{"kind":"save","path":"a.png"}"#,
+            r#"{"kind":"showButton","on":"false"}"#,
+            r#"{"kind":"shortcut","shortcut":{"ctrl":true,"alt":false,"shift":true,"key":75,"win":true}}"#,
+        ] {
+            let json = format!(r#"{{"type":"capture","command":{command}}}"#);
+            assert!(serde_json::from_str::<PageEvent>(&json).is_err());
+        }
+        let page = html();
+        assert!(page.contains("function capture(next)"));
+        assert!(!page.contains("/* capture.js */"));
     }
 
     #[test]

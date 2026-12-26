@@ -2,13 +2,16 @@
 <#
 Run on an interactive Windows desktop with a primary work area of at least
 800 x 540 logical pixels. Only synthetic sessions are passed to the child.
+The separate -ScreenshotFlow switch reads the visible desktop. Use it only
+on a dedicated, sanitized test desktop. It never saves or copies the image.
 #>
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\disland.exe'),
     [switch]$Capture,
     [switch]$PostClicks,
     [switch]$ProductOnly,
-    [switch]$LiveSignals
+    [switch]$LiveSignals,
+    [switch]$ScreenshotFlow
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
@@ -49,6 +52,25 @@ public static class DislandSmoke {
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int x, int y, int w, int h);
     [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr r, int x, int y);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr r);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int id);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent,IntPtr after,string cls,string title);
+    public static IntPtr Owned(int pid, IntPtr parent, string cls, string title) {
+        IntPtr h = IntPtr.Zero;
+        while ((h=FindWindowExW(parent,h,cls,title))!=IntPtr.Zero) {
+            int id;
+            if(GetWindowThreadProcessId(h,out id)==0 || id!=pid || !IsWindowVisible(h)) continue;
+            if(title=="Disland · 截图编辑") {
+                Point p = new Point{x=0,y=0};
+                if(!ScreenToClient(h,ref p) || p.x!=0 || p.y!=0) continue;
+            }
+            return h;
+        }
+        return IntPtr.Zero;
+    }
 }
 '@
 }
@@ -295,6 +317,81 @@ function Test-Pull([int]$Distance, [bool]$Expanded, [string]$Image, [switch]$Rap
 
 function Get-OpenCount {
     @(Get-IslandButtons | Where-Object { $_.Current.Name -like '在 Codex 打开，*' }).Count
+}
+
+function Wait-CaptureControl([string]$Title,[string]$Class='Disland.Capture',[IntPtr]$Parent=0) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $h = [DislandSmoke]::Owned($app.Id,$Parent,$Class,$Title)
+        if ($h -ne 0) { return $h }
+        if ($app.HasExited) { throw "Test process exited during $Title" }
+        Start-Sleep -Milliseconds 10
+    } while ($watch.Elapsed.TotalSeconds -lt 10)
+    throw "Missing native capture control $Title. Check the interactive desktop and capture permissions."
+}
+
+function Test-ScreenshotFlow {
+    New-TestSessions
+    $app = Start-TestIsland
+    try {
+        $window = Wait-Island { Get-TestWindow } 'capture test'
+        $null = Wait-Preview
+        $main = $window.Current.NativeWindowHandle
+        Invoke-Button '展开任务速览'
+        Invoke-Button '截图'
+        $overlay = Wait-CaptureControl 'Disland · 截图编辑'
+        Assert-Island (![DislandSmoke]::IsWindowVisible($main)) 'Island was not hidden'
+        [DislandSmoke]::Pointer($overlay,160,170,0x201,1)
+        [DislandSmoke]::Pointer($overlay,650,470,0x200,1)
+        [DislandSmoke]::Pointer($overlay,650,470,0x202,0)
+        $bar = Wait-CaptureControl '截图工具栏'
+        $rectangle = Wait-CaptureControl '矩形' 'Button' $bar
+        $save = Wait-CaptureControl '保存' 'Button' $bar
+        $undo = Wait-CaptureControl '撤销' 'Button' $bar
+        $pin = Wait-CaptureControl '固定' 'Button' $bar
+        [void][DislandSmoke]::PostMessageW($rectangle,0xF5,0,0)
+        Start-Sleep -Milliseconds 35
+        [DislandSmoke]::Pointer($overlay,185,195,0x201,1)
+        [DislandSmoke]::Pointer($overlay,420,390,0x200,1)
+        [DislandSmoke]::Pointer($overlay,420,390,0x202,0)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![DislandSmoke]::IsWindowEnabled($undo) -and $timer.Elapsed.TotalSeconds -lt 3) {
+            Start-Sleep -Milliseconds 5
+        }
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Rectangle not committed before saving'
+        [void][DislandSmoke]::PostMessageW($save,0xF5,0,0)
+        $picker = Wait-CaptureControl '另存为 PNG' '#32770'
+        # Exercise a modal interval longer than the normal blur grace period.
+        Start-Sleep -Milliseconds 300
+        [void][DislandSmoke]::PostMessageW($picker,0x10,0,0)
+        $timer.Restart()
+        while ([DislandSmoke]::IsWindow($picker) -and $timer.Elapsed.TotalSeconds -lt 10) {
+            Start-Sleep -Milliseconds 10
+        }
+        Assert-Island (![DislandSmoke]::IsWindow($picker)) 'Save dialog did not close'
+        Assert-Island ([DislandSmoke]::IsWindowVisible($overlay)) 'Save cancellation closed the editor'
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Save cancellation lost the annotation'
+        [void][DislandSmoke]::PostMessageW($pin,0xF5,0,0)
+        $dialog = Wait-CaptureControl 'Disland' '#32770'
+        $yes = [DislandSmoke]::GetDlgItem($dialog,6)
+        Assert-Island ($yes -ne 0) 'First pin confirmation missing'
+        [void][DislandSmoke]::PostMessageW($yes,0xF5,0,0)
+        $pinned = Wait-CaptureControl 'Disland · #1'
+        $null = Wait-Island { [DislandSmoke]::IsWindowVisible($main) } 'island restoration'
+        Assert-Island (![DislandSmoke]::IsWindow($overlay)) 'Overlay still present'
+        [void][DislandSmoke]::PostMessageW($pinned,0x10,0,0)
+        $null = Wait-Island { ![DislandSmoke]::IsWindow($pinned) } 'pin closure'
+        $null = Wait-Preview
+        Write-Output 'PASS: overview, hidden island, capture, region, rectangle, save cancellation, pin confirmation, pin and independent close'
+    } finally {
+        if (!$app.HasExited) {
+            $picker = [DislandSmoke]::Owned($app.Id,0,'#32770','另存为 PNG')
+            if ($picker -ne 0) { [void][DislandSmoke]::PostMessageW($picker,0x10,0,0) }
+            $dialog = [DislandSmoke]::Owned($app.Id,0,'#32770','Disland')
+            if ($dialog -ne 0) { [void][DislandSmoke]::PostMessageW($dialog,0x10,0,0) }
+        }
+        Stop-TestIsland
+    }
 }
 
 function Test-CompactWindow {
@@ -684,6 +781,11 @@ function Test-LiveSignals {
 
 $app = $null
 try {
+    if ($ScreenshotFlow) {
+        if ($Capture -or $ProductOnly -or $LiveSignals) { throw 'Run -ScreenshotFlow separately without -Capture, -LiveSignals or -ProductOnly.' }
+        Test-ScreenshotFlow
+        return
+    }
     if ($Capture) { New-Item -ItemType Directory -Path $images -Force | Out-Null }
     New-Item -ItemType Directory -Path $run | Out-Null
     if ($LiveSignals) { Test-LiveSignals; return }
@@ -722,6 +824,19 @@ try {
     Invoke-Button '灵动岛设置'
     $null = Wait-Button '返回'
     Save-TestImage 'settings'
+    Invoke-Button '截图与贴图'
+    $null = Wait-Button '区域或窗口'
+    $null = Wait-Button '当前屏幕'
+    Invoke-Button '5 秒'
+    $null = Wait-Island {
+        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).capture
+        $options.delay -eq 5 -and $options.excludeHistory -and !$options.shortcut -and $options.showButton
+    } 'capture preferences without collecting any desktop pixels'
+    Save-TestImage 'capture-settings'
+    Invoke-Button '无延时'
+    Invoke-Button '返回'
+    $null = Wait-Button '跟随系统'
+    $null = Wait-Button '截图与贴图'
     Invoke-Button '通知设置'
     $null = Wait-Button '6 秒'
     Invoke-Button '返回'
@@ -897,7 +1012,9 @@ try {
     $savedProfile = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
     Assert-Island ($savedProfile.system.volume -eq $false -and $savedProfile.system.microphone -eq $false -and $savedProfile.system.followQuiet) 'Unrelated settings changed'
     Assert-Island ($savedProfile.notifications.seconds -eq 6 -and !$savedProfile.notifications.enabled) 'Notification preferences changed'
-    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, notification and system settings, filters, resume, greeting, automatic/manual read, invalid link, restart, profile retention and exit'
+    Assert-Island ($savedProfile.capture.delay -eq 0 -and $savedProfile.capture.excludeHistory -and
+        $savedProfile.capture.showButton -and !$savedProfile.capture.shortcut) 'Capture preferences changed'
+    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, notification, capture and system settings, filters, resume, greeting, automatic/manual read, invalid link, restart, profile retention and exit'
 } finally {
     Stop-TestIsland
     # Remove only the per-run child of this checkout's build directory.

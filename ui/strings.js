@@ -4,6 +4,18 @@
 // original language and are escaped at the point of rendering.
 const messages = {
   'zh-CN': {
+    capture:{
+      title:'截图与贴图', name:'截图', tools:'提醒与工具', region:'区域或窗口', screen:'当前屏幕',
+      hint:'框选或单击窗口，标注后复制、保存或固定', delay:'截图延时', now:'无延时',
+      seconds:n=>n+' 秒', shortcut:'全局快捷键', off:'未启用', clear:'关闭', record:'设置快捷键',
+      press:'请按组合键…', chord:'按 Ctrl 或 Alt，可加 Shift，再按字母、数字或 F1–F11。按 Esc 取消。',
+      conflict:'组合键不可用，请换一个。', active:'原快捷键仍然有效。',
+      showButton:'速览显示截图按钮', showButtonHint:'空间不足时，可从托盘或右键菜单截图。',
+      excludeHistory:'排除剪贴板历史', excludeHistoryHint:'复制时请求 Windows 跳过历史记录和云同步。',
+      pins:n=>'桌面贴图 · '+n+' 张', hide:'全部隐藏', show:'全部显示', recover:'取消全部穿透', closeAll:'全部关闭',
+      privacy:'仅在主动截图时取图。悬停显示贴图工具栏，右键查看更多操作。退出前请保存需要保留的贴图。',
+      clipCopy:'复制', save:'保存', pin:'固定'
+    },
     product:{
       task:"任务",
       emptyPending:"暂无待确认任务",
@@ -282,6 +294,18 @@ const messages = {
     }
   },
   en: {
+    capture:{
+      title:'Capture and pins', name:'Capture', tools:'Alerts and tools', region:'Region or window', screen:'This display',
+      hint:'Capture, annotate, copy, save or pin', delay:'Capture delay', now:'None',
+      seconds:n=>n+' s', shortcut:'Global shortcut', off:'Off', clear:'Disable', record:'Set shortcut',
+      press:'Press a shortcut…', chord:'Use Ctrl or Alt, optional Shift, then a letter, number or F1–F11. Esc cancels.',
+      conflict:'Shortcut unavailable. Try another.', active:'Your previous shortcut still works.',
+      showButton:'Show in overview', showButtonHint:'For smaller views, use the tray or right-click menu.',
+      excludeHistory:'Exclude from clipboard history', excludeHistoryHint:'Ask Windows to skip history and cloud sync when copying.',
+      pins:n=>n===1?'1 desktop pin':n+' desktop pins', hide:'Hide all', show:'Show all', recover:'Disable click-through', closeAll:'Close all',
+      privacy:'Only captures on request. Hover over a pin for tools or right-click for more options. Save pins before quitting.',
+      clipCopy:'Copy', save:'Save', pin:'Pin'
+    },
     product:{
       task:"Task",
       emptyPending:"No pending tasks",

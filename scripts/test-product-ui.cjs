@@ -9,7 +9,7 @@ const {chromium} = require('../target/ui-tools/node_modules/playwright-core');
 const repo = path.resolve(__dirname,'..');
 const ui = f => fs.readFileSync(path.join(repo,'ui',f),'utf8');
 let html = ui('index.html').replace('__VERSION__',fs.readFileSync(path.join(repo,'Cargo.toml'),'utf8').match(/^version = "(.*?)"/m)[1]);
-for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','system.js','island.js']) {
+for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','system.js','capture.js','island.js']) {
   html = html.replace('/* '+file+' */',() => ui(file));
 }
 const out = path.join(repo,'target','ui-smoke');
@@ -62,10 +62,13 @@ async function run() {
       };
       const shot = async name => {
         await page.evaluate(()=>document.fonts.ready);
-        const overflows = await page.evaluate(()=>[...document.querySelectorAll('#island,#content,.cards,.entry,.filters,.bar,.detail,.actions,.compact,.support,.options,.slot,.privacy-line,.task-alerts,.counts,.entry-meta,[data-task],[data-open]')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[e.className||e.id,e.scrollWidth,e.clientWidth]));
+        const overflows = await page.evaluate(()=>[...document.querySelectorAll('#island,#content,.cards,.entry,.filters,.bar,.detail,.actions,.compact,.support,.options,.slot,.privacy-line,.task-alerts,.counts,.entry-meta,[data-task],[data-open],.capture-scroll,.capture-row,.capture-actions')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[e.className||e.id,e.scrollWidth,e.clientWidth]));
         if (name.startsWith('overview')) {
           assert.ok(await page.locator('.bar').evaluate(el=>{
-            const buttons=[...el.querySelectorAll(':scope > button')];
+            // The optional capture button is display:none below 40 px of free space.
+            const snap=el.querySelector('.snap');
+            if (snap && Boolean(snap.getClientRects().length)!==(snap.parentElement.getBoundingClientRect().width>=40)) return false;
+            const buttons=[...el.querySelectorAll(':scope > button, .capture-slot > button')].filter(b=>b.getClientRects().length);
             const top=buttons[0]?.getBoundingClientRect().top;
             return buttons.every(b=>Math.abs(b.getBoundingClientRect().top-top)<2);
           }),locale+' '+name+' header actions split across rows');
@@ -171,6 +174,19 @@ async function run() {
       await push(data,true);
       assert.match(await body(),new RegExp(secret));
       assert.equal(await page.locator('#island img').count(),0);
+      // Starting a capture ends any temporary title grant. An older native
+      // response must not restore it, even after closing the overlay.
+      await page.evaluate(()=>window.disland.capture({...captureState,active:true}));
+      assert.equal((await message('reveal')).active,false);
+      await masked();
+      await push(data,true);
+      await masked();
+      await page.evaluate(()=>window.disland.capture({...captureState,active:false}));
+      await push(data,true);
+      await masked();
+      await click('reveal');
+      await push(data,true);
+      assert.match(await body(),new RegExp(secret));
       await click('more');
       await masked();
       await push(data,true); // a delayed temporary grant must be discarded
@@ -414,7 +430,7 @@ async function run() {
         : [[320,500],[415,620],[530,640],[725,600]];
       for(const [w,h] of sizes) {
         await area(w,h);
-        for(const v of ['compact','overview','list','settings']) {
+        for(const v of ['compact','overview','list','settings','captureSettings']) {
           await view(v);
           await shot(v+'-'+w);
           if (v==='list') {

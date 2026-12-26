@@ -18,6 +18,46 @@ struct Fixture {
     index: PathBuf,
 }
 
+#[test]
+fn capture_preferences_persist_without_exposing_them_in_task_payloads() {
+    use crate::capture::{Preferences, Shortcut};
+    let fixture = Fixture::new();
+    let mut engine = fixture.engine();
+    let prefs = Preferences {
+        delay: 5,
+        shortcut: Some(Shortcut {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            key: b'K',
+        }),
+        show_button: false,
+        exclude_history: true,
+    };
+    let board = engine.apply(Command::Capture(prefs));
+    assert_eq!(board.capture, prefs);
+    assert!(
+        serde_json::to_value(&board)
+            .unwrap()
+            .get("capture")
+            .is_none()
+    );
+    assert_eq!(fixture.engine().settings.capture, prefs);
+    engine.apply(Command::Capture(Preferences { delay: 9, ..prefs }));
+    assert_eq!(engine.settings.capture, prefs);
+    let persisted: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.state).unwrap()).unwrap();
+    assert_eq!(
+        persisted["capture"],
+        serde_json::json!({
+            "shortcut":{"ctrl":true,"alt":false,"shift":true,"key":75},
+            "delay":5,"excludeHistory":true,"showButton":false
+        })
+    );
+    engine.apply(Command::Capture(Preferences::default()));
+    assert_eq!(fixture.engine().settings.capture, Preferences::default());
+}
+
 impl Fixture {
     fn new() -> Self {
         let dir = tempdir().unwrap();
@@ -827,17 +867,35 @@ fn task_recovery_keeps_live_language_and_never_enables_notification_access_from_
         ..Default::default()
     };
     engine.apply(Command::Notifications(prefs));
+    let capture = crate::capture::Preferences {
+        shortcut: Some(crate::capture::Shortcut {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            key: b'K',
+        }),
+        delay: 3,
+        exclude_history: false,
+        show_button: true,
+    };
+    engine.apply(Command::Capture(capture));
     engine.apply(mark("work/a", true));
-    engine.apply(Command::Recover { restore: false });
+    assert_eq!(
+        engine.apply(Command::Recover { restore: false }).capture,
+        capture
+    );
+    engine.apply(Command::Capture(Default::default()));
     engine.apply(Command::SetLanguage(Language::English));
     let quiet = crate::notifications::Preferences::default();
     engine.apply(Command::Notifications(quiet.clone()));
     let restored = engine.apply(Command::Recover { restore: true });
+    assert_eq!(restored.capture, crate::capture::Preferences::default());
     assert_eq!(restored.language, Language::English);
     assert_eq!(restored.notifications, quiet);
     assert_eq!(restored.show_titles, Some(false));
     assert_eq!(restored.counts(), (0, 0));
     let restarted = f.engine().apply(Command::Refresh);
+    assert_eq!(restarted.capture, crate::capture::Preferences::default());
     assert_eq!(restarted.language, Language::English);
     assert_eq!(restarted.notifications, quiet);
 }

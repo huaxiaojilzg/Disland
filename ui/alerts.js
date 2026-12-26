@@ -51,7 +51,7 @@ function silence() {
 }
 
 function canFlash() {
-  return board && !board.demo && !drag && !document.hidden && current().view === 'compact' && areaHeight >= 180;
+  return board && !board.demo && !captureState.active && !drag && !document.hidden && current().view === 'compact' && areaHeight >= 180;
 }
 
 function showBanner(entry) {

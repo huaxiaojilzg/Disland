@@ -218,6 +218,51 @@ async function run(browser,locale) {
   await save('overview');
   await click('[data-action=settings]');
   await save('settings');
+  await click('[data-action=captureSettings]');
+  await page.locator('[data-view=captureSettings]').waitFor();
+  assert.deepEqual(await page.locator('.capture-keys kbd').allInnerTexts(),['Enter','Ctrl + S','Ctrl + T']);
+  assert.equal(await page.locator('.capture-keys svg[aria-hidden=true]').count(),3);
+  const value = name => page.locator(`[data-capture=${name}]`).getAttribute('aria-checked');
+  assert.equal(await value('excludeHistory'),'true');
+  assert.equal(await value('showButton'),'true');
+  await click('[data-delay="3"]');
+  await page.locator('[data-delay="3"][aria-pressed=true]').waitFor();
+  await click('[data-capture=record]');
+  await page.keyboard.press('F12');
+  assert.equal(await page.evaluate(()=>recordingShortcut),true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>recordingShortcut),false);
+  await click('[data-capture=record]');
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForFunction(()=>captureState.registered);
+  assert.equal(await page.locator('[data-capture=record]').innerText(),'Ctrl + Shift + K');
+  await page.evaluate(()=>window.disland.capture({...captureState,conflict:true,pins:2}));
+  assert.equal(await page.locator('#pin-actions button:visible svg').count(),4);
+  assert.ok(await page.locator('.capture-scroll svg path').evaluateAll(nodes=>
+    nodes.every(el=>el.getAttribute('d') && el.getAttribute('d')!=='undefined' && el.getTotalLength()>0)));
+  assert.match(await page.locator('#chord-info').innerText(),en?/previous shortcut/:/原快捷键/);
+  await page.evaluate(()=>window.disland.capture({...captureState,conflict:false}));
+  await save('capture-settings');
+  await click('[data-capture=clear]');
+  await page.waitForFunction(()=>!captureState.registered);
+  await click('[data-capture=excludeHistory]');
+  assert.equal(await value('excludeHistory'),'false');
+  await click('[data-capture=excludeHistory]');
+  await click('[data-capture=showButton]');
+  await click('[data-action=back]');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'captureSettings');
+  assert.equal(await page.locator('[data-language]').count(),3);
+  assert.match(await page.locator('#capture-status').innerText(),/2/);
+  await click('[data-action=back]');
+  assert.equal(await page.locator('.snap').count(),0);
+  await page.evaluate(()=>window.disland.capture({...captureState,pins:0,
+    prefs:{...captureState.prefs,showButton:true,delay:0}}));
+  await page.locator('.snap').focus();
+  await page.evaluate(()=>window.disland.setArea(320,540));
+  assert.equal(await page.locator('.snap').isVisible(),false);
+  assert.ok(await page.evaluate(()=>document.activeElement.matches('.notice-nav,[data-action=more]')));
+  await page.evaluate(()=>window.disland.setArea(1120,720));
+  await click('[data-action=settings]');
   // Both settings pages use .options. Back must restore the parent controls
   // and keyboard focus instead of keeping the notification switches.
   await click('[data-action=notificationSettings]');
@@ -413,6 +458,42 @@ async function run(browser,locale) {
   await emit([],{quiet:true});
   assert.equal(await visible(),false);
   assert.equal(await page.evaluate(()=>flashQueue.length),0);
+  // Even unexpected non-empty events must not replay after a capture.
+  const muted=await page.evaluate(()=>{
+    window.disland.rootView('compact');
+    window.disland.capture({...captureState,active:true});
+    const next=structuredClone(notices);
+    const old=notificationCount();
+    const item={...next.inbox.items[0],key:'capture-fixture',unread:true};
+    next.inbox.items.unshift(item);
+    window.disland.notifications(next,[item.key]);
+    window.disland.system({...systemPrefs,volume:true},{quiet:false,volume:{percent:85,muted:false}},[{kind:'volume'}]);
+    window.disland.receive(board,2);
+    const silent=flash.hidden && greeting.hidden && !flashQueue.length;
+    window.disland.capture({...captureState,active:false});
+    return [silent,notificationCount()-old,readings.volume.percent,flash.hidden,greeting.hidden,flashQueue.length];
+  });
+  assert.deepEqual(muted,[true,1,85,true,true,0]);
+  // Revoke permission while an overlay is open. No queued previews survive
+  // its dismissal, but a genuinely new arrival can still alert afterwards.
+  const recovery=await page.evaluate(async()=>{
+    const arrival=key=>window.disland.notifications({
+      prefs:{enabled:true,preview:true,merge:true,followQuiet:true,seconds:4},
+      status:'live',quiet:false,inbox:{sources:{fixture:{name:'Example',on:true}},
+        items:[{key,at:Date.now(),source:'fixture',title:key,body:'Sample',unread:true}]}
+    },[key]);
+    window.disland.capture({...captureState,active:true});
+    arrival('private-fixture');
+    window.disland.receive(board,1);
+    await new Promise(resolve=>setTimeout(resolve,5100));
+    const quiet=flash.hidden && greeting.hidden && !flashQueue.length;
+    window.disland.notifications({prefs:{enabled:false},status:'denied',inbox:{sources:{},items:[]}});
+    window.disland.capture({...captureState,active:false});
+    const cleared=flash.hidden && !noticeItem('private-fixture') && !document.body.innerHTML.includes('private-fixture');
+    arrival('new-arrival');
+    return [quiet,cleared,!flash.hidden && flash.textContent.includes('new-arrival')];
+  });
+  assert.deepEqual(recovery,[true,true,true]);
   await page.close();
 
   let tested=0;
@@ -421,12 +502,24 @@ async function run(browser,locale) {
     const p = await open(browser,width,height,scale,locale);
     await p.evaluate(()=>window.postMessage({dislandControl:true,action:'notify'},'*'));
     await p.waitForSelector('.bell-count');
-    for (const view of ['compact','overview','notifications','notificationSettings','senders','settings','system','list']) {
+    for (const view of ['compact','overview','notifications','notificationSettings','senders','settings','captureSettings','system','list']) {
       const test = await p.evaluate(view=>{
         window.disland.rootView(view);
         const island = document.querySelector('#island');
-        const bad = [...island.querySelectorAll('.bar,.notice-row,.option,.compact,.filters,.options,#flash')]
+        const bad = [...island.querySelectorAll('.bar,.notice-row,.option,.compact,.filters,.options,.capture-actions,.capture-keys,.capture-row,#flash')]
           .filter(el => el.clientWidth>0 && el.scrollWidth-el.clientWidth>2).map(el=>el.className);
+        if (view==='compact' && island.querySelector('.snap')) bad.push('compact capture');
+        if (view==='overview') {
+          const bar=island.querySelector('.bar');
+          const slot=bar.querySelector('.capture-slot');
+          const btn=slot.querySelector('.snap');
+          const height=bar.offsetHeight;
+          if (Boolean(btn.offsetWidth)!==(slot.getBoundingClientRect().width>=40)) bad.push('slot');
+          const positions=()=>[...bar.children].map(b=>[b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight]);
+          const before=positions();
+          btn.remove();
+          if (height!==bar.offsetHeight || JSON.stringify(before)!==JSON.stringify(positions())) bad.push('layout shift');
+        }
         return {bad,w:island.offsetWidth,h:island.offsetHeight,overflow:island.scrollWidth-island.clientWidth};
       },view);
       assert.ok(test.w<=width && test.h<=height && test.overflow<=2 && !test.bad.length,

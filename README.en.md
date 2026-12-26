@@ -58,6 +58,30 @@ Disland saves your language and both cat preferences across restarts. The instal
 
 **Opening conversations**　Disland builds a [local conversation link](https://learn.chatgpt.com/docs/app/commands) from the selected task. It verifies the official Codex app, foreground window and toolbar title. With partial logs, it can still confirm a unique title from a complete index. It only selects a sidebar entry when task data is available and the target can be identified unambiguously. Links target conversations, without selecting a specific past message. If a title is ambiguous or a project is collapsed, check that Codex is installed, expand the project and retry from the details.
 
+## Capture and pins
+
+This feature is available in [builds from this branch](#build-from-source). The public v0.2.7 release predates it. The EXE works without a Codex connection or notification access. The browser demo simulates the settings. See the [capture settings](./docs/design/cat-island/en/capture.png), [annotation example](./docs/design/cat-island/capture-editor.png) and [pin controls](./docs/design/cat-island/capture-pin.png).
+
+1. Right-click the tray icon or an empty part of the island and choose **Capture and pins**. Choose a region or window, or capture the display under the pointer. The overview also shows a capture button when space permits.
+2. Drag across one or more displays, or click a highlighted window. A window selection includes any overlapping content visible on screen. Adjust the eight handles. Arrow keys move the selection by one pixel, or ten with Shift.
+3. Hover over an icon for its name and shortcut. Use `V` to select, `R` for a rectangle, `A` for an arrow, `P` for a pen, `T` for text and `N` for numbered badges. Pick a color and size, or scroll inside the selection to adjust size. With the text tool active, click an existing label to edit it. Enter applies the change, Shift + Enter inserts a line and Esc discards the edit.
+4. **Use solid redaction (`B`) for sensitive information.** Mosaic (`M`) only reduces legibility. The first annotation discards pixels outside the selection. Crop inward or choose Retake for a new area.
+5. Use Select to move annotations, Delete to remove them, Ctrl + Z to undo, and Ctrl + Y or Ctrl + Shift + Z to redo. On the canvas, Space toggles a clean preview. Use Tab and Shift + Tab to focus buttons and Enter or Space to activate one. Esc cancels the current operation, then exits capture.
+
+| Action | Shortcut | Result |
+| --- | --- | --- |
+| Copy | Enter or Ctrl + C | Copies the flattened image. Ctrl + C inside a text box copies selected text |
+| Save | Ctrl + S | Choose a PNG path. Cancelling keeps the editor open |
+| Pin | Ctrl + T | Keeps an image on top at its original resolution. Applies changes to a reopened pin |
+
+Hover over a pin to annotate it, copy, save, restore its size, change opacity, lock its position or close it. Drag to move, scroll to zoom and hold Shift while scrolling to adjust opacity. Copy and save use the original resolution. Right-click to enable click-through. Reopening a pin starts with its flattened image. Cancel to keep the original. The tray can locate a pin by number and dimensions, disable click-through, show or hide every pin and close them all. **Unsaved pins disappear on exit.**
+
+In **Settings → Capture and pins**, select no delay, 3 seconds or 5 seconds. You can hide the overview button. Global shortcuts are off by default. Combine Ctrl or Alt with a letter, digit or F1–F11, optionally adding Shift. Try Ctrl + Shift + K. Common editing keys and Alt + F4 are reserved. A conflicting shortcut leaves the previous binding intact.
+
+Capture hides the island and its pins. Task and notification updates continue without replaying alerts afterwards. Disland only captures on request. Images and annotations stay out of settings, diagnostics, the WebView and the network. Pinning leaves files and the clipboard untouched. Copy asks Windows to [exclude images from clipboard history and cloud sync](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) by default. Other clipboard software can still read them. Hide pins before sharing your screen.
+
+This implementation targets SDR. Protected content may appear blank or fail to capture. HDR colors may differ. Frozen displays share a 192 MiB raw pixel budget. Pins share 128 MiB of original pixels across up to 24 images. Reduce the selection, close old pins or save a file if you reach a limit.
+
 ## Windows notifications
 
 ![Two sample messages in one alert](./docs/design/cat-island/en/alert.png)
@@ -93,14 +117,14 @@ These read-only sources never change Windows settings. Only preferences are save
 
 ## Data and privacy
 
-Every two seconds, Disland checks local conversations. It reads titles from `session_index.jsonl` and task events from `rollout-*.jsonl` under `sessions`. It skips archives and recognized subagents. It doesn't read credentials, write to Codex or start another Codex service. There are no startup entries, global hotkeys or background services.
+Every two seconds, Disland checks local conversations. It reads titles from `session_index.jsonl` and task events from `rollout-*.jsonl` under `sessions`. It skips archives and recognized subagents. It doesn't read credentials, write to Codex or start another Codex service. There are no startup entries or background services. Disland registers a global capture shortcut only when you configure one.
 
 | Location | Default path | Override |
 | --- | --- | --- |
 | Codex data | `%USERPROFILE%\.codex` | Set `CODEX_HOME` to the absolute directory containing `sessions` |
 | Disland data | `%LOCALAPPDATA%\Disland` | Set `DISLAND_DATA_DIR` to a separate writable absolute directory outside the Codex data directory |
 
-- `state.json` stores the `show_titles` preference, the `language` choice (`system`, `zh-CN` or `en`), cat preferences, system switches, alert settings, app identifier digests, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
+- `state.json` stores the `show_titles` preference, the `language` choice (`system`, `zh-CN` or `en`), `capture` settings, cat preferences, system switches, alert settings, app identifier digests, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
 - The island shows status, elapsed time and the latest activity category. When titles are visible, missing names appear as **Untitled task**. It omits prompts, model replies and tool output. Disland saves your choice to show titles on a clean exit. If it cannot save or exits unexpectedly, titles stay hidden. When sharing your screen, hide task titles from the tray and switch off notification previews separately.
 - A new turn restarts the timer. Only an explicit completion, failure or interruption ends a task. After **30 minutes without activity** or an unknown outcome, the task moves to **Pending** with its last activity time. Pending tasks never trigger a success greeting. Activity, a delayed outcome or a new turn can update the task. The blue dot pulses every 2.4 seconds regardless of progress and stays still when offline.
 
@@ -109,7 +133,7 @@ Every two seconds, Disland checks local conversations. It reads titles from `ses
 - A connected folder can be empty. Start a task in Codex or choose **Try a sample → Simulate finish → View sample result** to see the sample details. The sample never opens Codex or writes read markers. Exiting the sample or receiving a real update returns you to the previous screen. If only history is available, the overview reports **Connected. No new results.**
 - If sync stops, the overview labels existing items **Tasks from the last sync**. Open Codex with the same Windows account, start a task and choose **Retry**. Open **Details** to check folders and permissions if sync still fails.
 - Open **Island settings → Diagnostics and recovery** to check the session folder, title index, log format and local settings independently. Use **Check again** after fixing a problem. Disland waits for incomplete lines. It skips event lines over 2 MiB and counts them here without raising a warning. Malformed records and unknown outcomes still trigger warnings. Tasks keep updating without a title index. **Preview summary** lets you review the version, platform, status and counts before choosing to copy them.
-- **Back up and reset** saves an exact copy of the current settings file in `backups` inside the data folder, then resets read markers and cat preferences. Existing results become read history. If the backup fails, the operation stops. **Restore backup** preserves the current file and uses the most recent valid backup. Both actions require confirmation and hide task titles. Wait for the result before starting another recovery. A pending jump cannot mark a restored task as read. They leave the current language, notification preferences, system switches and Codex data intact. Backups may contain conversation IDs. Keep them private. The app preserves other compatible settings from the current file and pauses automatic writes for unsupported profile versions.
+- **Back up and reset** saves an exact copy of the current settings file in `backups` inside the data folder, then resets read markers and cat preferences. Existing results become read history. If the backup fails, the operation stops. **Restore backup** preserves the current file and uses the most recent valid backup. Both actions require confirmation and hide task titles. Wait for the result before starting another recovery. A pending jump cannot mark a restored task as read. They leave the current language, notification preferences, system switches, capture settings and Codex data intact. Backups may contain conversation IDs. Keep them private. The app preserves other compatible settings from the current file and pauses automatic writes for unsupported profile versions.
 
 ### Troubleshooting
 
@@ -173,7 +197,7 @@ pwsh -NoProfile -File .\scripts\test-windows.ps1 -Capture
 
 The [read-only diagnostic tests](./scripts/test-check.ps1) use temporary fixtures for missing folders and indexes, empty history, unknown results, partial writes, invalid settings and redaction.
 
-The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interactive desktop and at least 800 × 540 logical pixels on the primary work area. It uses isolated sample sessions to test first launch, sample isolation, title privacy, pending tasks, backup and recovery, expansion, focus, click-through regions, languages, notification and system settings, filters, new turns, greetings, invalid links, read markers and exit. Keep the test window in the foreground. Omit `-Capture` to skip screenshots in `target\windows-smoke`. Add `-ProductOnly` to run the first connection and recovery flows on their own. `-PostClicks` routes pointer input to the test process on an isolated Win32 desktop and also exercises the tray privacy command.
+The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interactive desktop and at least 800 × 540 logical pixels on the primary work area. It uses isolated sample sessions to test first launch, sample isolation, title privacy, pending tasks, backup and recovery, expansion, focus, click-through regions, languages, notification, capture and system settings, filters, new turns, greetings, invalid links, read markers and exit. Keep the test window in the foreground. Omit `-Capture` to skip screenshots in `target\windows-smoke`. Add `-ProductOnly` to run the first connection and recovery flows on their own. `-PostClicks` routes pointer input to the test process on an isolated Win32 desktop and also exercises the tray privacy command.
 
 For a manual check, switch languages, inspect the checked tray item, times and error messages, then restart. Type in another app during a task completion and verify that focus stays there. Enter and leave full-screen mode. Switch between monitors with different scaling and check centering, cat alignment and click-through corners. Confirm refresh after sleep and check that the desktop is clickable after exit. Test real links only with conversations you are authorized to view.
 
@@ -187,9 +211,29 @@ Run `pwsh -NoProfile -File .\scripts\test-windows.ps1 -LiveSignals` separately o
 
 On a test device, verify volume changes, speaker and microphone mute, power, low battery, network changes, Bluetooth audio and USB connections. Confirm that switching off a source stops its alerts and resuming never replays prior events.
 
+### Capture checks
+
+The [native fixture](./src/desktop/capture/tests.rs) uses synthetic pixels on a separate inactive Windows desktop. It checks editing, flattening, pins, keyboard focus and resource cleanup. Images go to `target\capture-fixture`. The test skips actual clipboard publication when it cannot create a private window station. The release build runs 100 cycles each for a simulated 1080p display and two 4K displays. Timings cover a memory bitmap copy through editor painting and exclude desktop reads and foreground activation.
+
+```powershell
+cargo test --release --locked native_capture_fixture -- --ignored --nocapture
+```
+
+On a **sanitized interactive desktop**, the [live test](./src/desktop/capture/tests/interactive.rs) briefly displays and captures a reference image. Keep it uncovered. The test compares the actual preview and pin pixels, then writes only the verified sample crop to `target\capture-fixture\desktop-标注.png`. It leaves the clipboard alone by default. Setting `DISLAND_LIVE_COPY=replace` **overwrites the clipboard** and is only suitable for a disposable test session.
+
+```powershell
+$env:DISLAND_LIVE_CAPTURE = '1'
+try { cargo test --release --locked live_desktop_capture -- --ignored --nocapture }
+finally { Remove-Item -LiteralPath Env:DISLAND_LIVE_CAPTURE }
+```
+
+The usual `-Capture` switch saves images of the test window. **Only on a sanitized interactive test desktop**, run `pwsh -NoProfile -File .\scripts\test-windows.ps1 -ScreenshotFlow` separately. It reads the desktop and exercises the overview, selection, rectangle tool, save cancellation, pin confirmation and independent close without saving or copying the image.
+
+For manual checks, drag across a checkerboard on two displays with different scaling and inspect the seam and dimensions. Use a Chinese input method to enter two lines. Redact a sample account number and compare the PNG, disposable test clipboard and pin. Test a shortcut conflict, save cancellation, a busy clipboard, click-through and tray recovery. Move a pin while typing in another app. Check full-screen apps, lock, sleep, display removal and exit.
+
 ### UI checks and README screenshots
 
-The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 24 README screenshots with fresh renders of the samples.
+The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 26 bilingual UI screenshots with fresh renders of the samples.
 
 ```powershell
 npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
@@ -197,9 +241,9 @@ node .\scripts\test-bilingual-ui.cjs
 node .\scripts\test-bilingual-ui.cjs --update-images
 ```
 
-The [product tests](./scripts/test-product-ui.cjs) use the same dependencies. Run `node .\scripts\test-product-ui.cjs --matrix` to test both languages, the first-run choice, stable task numbers, accessible names, sample navigation, status filters, kept reminders, hidden tasks, link retries, offline guidance, clipboard previews and recovery. The layout matrix covers four main views at eight widths and ten simulated scale factors from 100% to 400%.
+The [product tests](./scripts/test-product-ui.cjs) use the same dependencies. Run `node .\scripts\test-product-ui.cjs --matrix` to test both languages, the first-run choice, stable task numbers, accessible names, sample navigation, status filters, kept reminders, hidden tasks, link retries, offline guidance, clipboard previews and recovery. The layout matrix covers five views including capture settings at eight widths and ten simulated scale factors from 100% to 400%.
 
-The [notification and system tests](./scripts/test-ui.cjs) use the same dependencies with fictional notifications and simulated device readings. Run `node .\scripts\test-ui.cjs` to check both languages, saved preview preferences, pending permissions, empty filters, single-item viewing, deletion, delayed replies and resizing without reading the Windows inbox.
+The [notification, system and capture settings tests](./scripts/test-ui.cjs) use the same dependencies with fictional notifications and simulated device readings. Run `node .\scripts\test-ui.cjs` to check both languages, saved preview preferences, pending permissions, empty filters, single-item viewing, deletion, delayed replies and resizing without reading the Windows inbox.
 
 ## Contributing
 

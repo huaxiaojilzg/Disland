@@ -74,6 +74,11 @@ async function verify(browser, locale) {
   await checkView('detail','detail',720,116);
   await demoAction('settings');
   await checkView('settings','settings',832,114);
+  await island.locator('[data-action=captureSettings]').click();
+  await checkView('captureSettings','capture',832,114);
+  assert.equal(await island.locator('[data-capture=region]').innerText(),en?'Region or window':'区域或窗口');
+  await island.locator('[data-action=back]').click();
+  await frame.locator('#island[data-view=settings] [data-action=captureSettings]:focus').waitFor();
   await island.locator('[data-action=system]').click();
   await island.locator('[data-system=all]').click();
   await island.locator('[data-system=network][aria-checked=true]').waitFor();
@@ -171,7 +176,7 @@ async function verify(browser, locale) {
         const tasks = initial.tasks.slice(0,n);
         const sample = {...initial,tasks,shortlist:tasks.map(t => t.id)};
         window.disland.receive(sample);
-        for (const view of ['compact','overview','list','settings']) {
+        for (const view of ['compact','overview','list','settings','captureSettings']) {
           window.disland.rootView(view);
           if (el.scrollWidth > el.clientWidth+1) failures.push({width,n,view});
         }

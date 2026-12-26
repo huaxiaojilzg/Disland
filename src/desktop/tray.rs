@@ -1,5 +1,5 @@
 use super::{
-    TRAY_MESSAGE,
+    TRAY_MESSAGE, capture,
     screen::{self, Screen},
     wide,
 };
@@ -23,6 +23,9 @@ pub(super) enum Choice {
     Greeting,
     SetLanguage(Language),
     Screen(Screen),
+    Capture(bool),
+    Manage(capture::Manage),
+    CaptureSettings,
     Quit,
 }
 
@@ -91,7 +94,13 @@ impl Drop for Tray {
 
 /// Keep native menu IDs local to one invocation. Never interpret arbitrary
 /// window messages as application commands.
-pub(super) fn menu(window: HWND, board: &Board, display: Screen, compact: bool) -> Option<Choice> {
+pub(super) fn menu(
+    window: HWND,
+    board: &Board,
+    display: Screen,
+    compact: bool,
+    capture: &capture::Controller,
+) -> Option<Choice> {
     use Choice::*;
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
@@ -128,6 +137,42 @@ pub(super) fn menu(window: HWND, board: &Board, display: Screen, compact: bool) 
     push(menu, text("更多任务", "More tasks"), More, false);
     push(menu, text("立即刷新", "Refresh now"), Refresh, false);
     separator();
+    let submenu = unsafe { CreatePopupMenu() };
+    if !submenu.is_null() {
+        push(
+            submenu,
+            text("区域或窗口截图", "Capture region or window"),
+            Capture(false),
+            false,
+        );
+        push(
+            submenu,
+            text("截取当前屏幕", "Capture current display"),
+            Capture(true),
+            false,
+        );
+        push(
+            submenu,
+            text("截图设置", "Capture settings"),
+            CaptureSettings,
+            false,
+        );
+        let pins = capture.menu();
+        if !pins.is_empty() {
+            unsafe {
+                AppendMenuW(submenu, MF_SEPARATOR, 0, null());
+            }
+            for (label, what) in pins {
+                push(submenu, &label, Manage(what), false);
+            }
+        }
+        let label = wide(text("截图与贴图", "Capture and pins"));
+        unsafe {
+            if AppendMenuW(menu, MF_POPUP, submenu as usize, label.as_ptr()) == 0 {
+                DestroyMenu(submenu);
+            }
+        }
+    }
     push(menu, text("灵动岛设置", "Island settings"), Settings, false);
     let languages = unsafe { CreatePopupMenu() };
     if !languages.is_null() {
