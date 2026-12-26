@@ -10,7 +10,21 @@ Disland 是一个用 Rust 编写的 Windows 桌面灵动岛。它紧贴屏幕工
 
 ## 快速开始
 
-已有 Windows x64 版可直接运行 `disland.exe`。使用普通用户权限，电脑需有 Microsoft Edge WebView2 运行时和 Microsoft Visual C++ x64 运行库。用同一个 Windows 用户打开 Codex，客户端会读取本地会话。无需输入 API 密钥，无需安装 Node.js。
+### 安装 Windows x64 版
+
+1. 前往 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest)，在 **Assets** 中下载文件名以 `-windows-x64-setup.exe` 结尾的安装程序。首次发布的 v0.2.6 未做代码签名，Windows 可能提示发布者未知。可用下方命令核对下载文件与同版 `SHA256SUMS.txt` 中的 SHA-256。
+2. 如果正在使用旧版，请先从系统托盘退出 Disland。双击安装程序，按向导完成安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Disland`，会创建开始菜单入口，可选桌面快捷方式。安装程序不申请管理员权限，已静态链接 Visual C++ 运行库。缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)时，按提示从微软安装常青版运行时，再重新运行安装程序。
+3. 从开始菜单启动 Disland，用同一个 Windows 用户打开 Codex。无需输入 API 密钥或安装 Node.js。点击屏幕顶部的黑色常驻条展开任务。
+
+在下载目录中用 PowerShell 校验 v0.2.6 安装包，结果应与同版校验文件中的值一致。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\Disland-0.2.6-windows-x64-setup.exe
+```
+
+**升级与卸载**　退出 Disland 后运行新版安装程序即可升级。需要卸载时，在 Windows「设置 → 应用」中找到 Disland 并选择「卸载」。升级和卸载都会保留本地阅读记录、偏好和 WebView2 数据，不修改 Codex 会话。若需回退，请先卸载新版再运行旧版。原有免安装版可继续使用，切换时先退出旧进程。
+
+### 常用操作
 
 | 位置 | 用法 |
 | --- | --- |
@@ -41,7 +55,7 @@ Disland 是一个用 Rust 编写的 Windows 桌面灵动岛。它紧贴屏幕工
 
 ## 从源码构建
 
-在 Windows x64 上准备 Rust 1.92 或更高版本的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。运行时依赖见上文。在仓库根目录用 PowerShell 运行以下命令。
+在 Windows x64 上准备 Rust 1.92 或更高版本的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。以下普通构建使用动态链接的 Visual C++ x64 运行库和 WebView2。在仓库根目录用 PowerShell 运行以下命令。
 
 ```powershell
 cargo build --release --locked
@@ -56,6 +70,19 @@ $LASTEXITCODE
 ```
 
 退出码 `0` 表示扫描和配置读取正常。`1` 表示目录不可读、扫描不完整或本地配置有误。只读检查不会创建阅读基线。初次使用、无未读且没有进行中的任务时，胶囊只显示空状态，历史可从「更多」查看。
+
+## 构建 Windows 安装包
+
+另需 PowerShell 7.4+ 和 [Inno Setup 7](https://jrsoftware.org/isdl.php)（验证版本为 7.1.1，包含简体中文语言文件）。在仓库根目录执行下面的命令。如果编译器未安装在默认目录，可在命令末尾加 `-Iscc '完整路径\ISCC.exe'`。
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-installer.ps1
+pwsh -NoProfile -File .\scripts\test-installer.ps1
+```
+
+[打包脚本](./scripts/build-installer.ps1)从锁定的依赖构建静态链接 VC 运行库的 x64 程序，从程序版本资源读取版本号，再调用 [Inno Setup 脚本](./scripts/disland.iss)。产物为 `target\installer\<版本>\Disland-<版本>-windows-x64-setup.exe` 和同目录的 `SHA256SUMS.txt`。正式发布在确认的 `release` 提交上重新构建并测试，将这两个文件上传到同版 GitHub Release。
+
+[安装测试](./scripts/test-installer.ps1)会临时写入当前用户的开始菜单和 Windows 卸载列表，需在未安装 Disland 的测试账户中运行。检测到现有安装或同名快捷方式时会停止。脚本在 `target` 下隔离程序和模拟数据，检查校验值、安装、重复安装、快捷方式、诊断、卸载和配置保留。手动验证升级时，先安装前一版本，退出客户端后运行新包，核对版本和阅读状态，再从系统设置卸载。
 
 ## 验证
 
