@@ -3,7 +3,7 @@
   font-variant-numeric: tabular-nums;
   --panel:#1c1c1e; --group:#2c2c2e; --control:#3a3a3c;
   --text:#fafafa; --muted:#c2c2c9; --line:#ffffff25; --hover:#ffffff12;
-  --green:#67eeaa; --blue:#64d2ff; --chip:#ffffff1c;
+  --green:#67eeaa; --blue:#69b5ff; --chip:#ffffff1c;
   --space:840px; --height:700px; --warning:#ffd697;
 }
 * { box-sizing:border-box }
@@ -21,7 +21,7 @@ svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke
 }
 #island[data-view=compact] {
   --text:#fff; --muted:#b5b5bb; --line:#ffffff29; --hover:#ffffff17;
-  --green:#62f6ae; --blue:#41dbff; color:var(--text); background:#000;
+  --green:#62f6ae; --blue:#4da3ff; color:var(--text); background:#000;
   width:calc(174px + 158px * var(--cols)); padding:0; border-radius:0 0 19px 19px
 }
 #island[data-view=compact]:has(#greeting:not([hidden])) { background:var(--panel) }
@@ -49,16 +49,18 @@ svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke
   border-radius:50%; background:var(--green);
 }
 .more svg, .entry svg { width:14px; height:14px }
-.mark { flex:none; display:inline-block; vertical-align:middle }
+.mark {
+  flex:none; display:inline-block; vertical-align:middle;
+  width:10px; height:10px; border-radius:50%; background:currentColor;
+}
 .unread { color:var(--green) }
 .running { color:var(--blue) }
 .read, .muted, time { color:var(--muted) }
-.mark.unread { background:var(--green); border-radius:50%; width:10px; height:10px }
-.mark.running {
-  width:16px; height:16px; border-radius:50%; border:3px solid var(--line);
-  border-top-color:var(--blue); border-right-color:var(--blue); animation:spin 1.25s linear infinite;
+.has-running .mark.running {
+  box-shadow:0 0 0 3px #479dff26, 0 0 7px #479dff66;
+  animation:breathe 2.4s ease-in-out infinite;
 }
-@keyframes spin { to { transform:rotate(360deg) } }
+@keyframes breathe { 50% { transform:scale(.8); opacity:.65 } }
 .clip { display:block; max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .columns { display:grid; grid-template-columns:repeat(var(--cols),minmax(0,1fr)); align-items:stretch }
 .slot { display:flex; position:relative; min-width:0; justify-content:center; align-items:center }
@@ -73,7 +75,7 @@ svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke
 .compact .columns { flex:1; min-width:0; height:36px; position:relative; font-size:14px }
 .compact .slot { padding-inline:12px; gap:8px }
 .compact .slot:last-child { padding-right:0 }
-.compact .mark { flex:none }
+.compact .mark { margin-inline:3px }
 [data-open]:hover .clip, h2 button:hover { text-decoration:underline; text-underline-offset:3px }
 [aria-busy=true] [data-open] { cursor:progress }
 .cards, .entries, .detail, .options { border-radius:17px; background:var(--group) }
@@ -88,8 +90,7 @@ svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke
 .filters { padding:3px; gap:2px; border-radius:12px; background:var(--group) }
 .filters button { height:30px; flex:1; min-width:0; gap:6px; border-radius:9px; color:#dedee3; white-space:nowrap }
 .filters button[aria-pressed=true] { color:white; font-weight:600; background:#57575c; box-shadow:0 1px 3px #11111555 }
-.filters .mark.running { width:14px; height:14px; border-width:2px }
-.filters .mark.unread { width:8px; height:8px }
+.filters .mark { width:8px; height:8px }
 .entries { margin-top:12px; max-height:clamp(65px, var(--height) - 136px, 368px); overflow:auto; scrollbar-width:thin }
 .entry { display:grid; grid-template-columns:minmax(0,1fr) auto; width:100%; min-height:49px; font-size:16px; position:relative; padding-inline:8px }
 .entry+.entry::before { content:""; position:absolute; inset:0 0 auto 44px; height:1px; background:var(--line) }
@@ -133,9 +134,6 @@ h2 { font-size:21px; margin:0 0 10px; overflow-wrap:anywhere }
 .option[aria-checked=true] .switch { background:#30c861 }
 .option[aria-checked=true] .switch::after { transform:translateX(18px) }
 .save-error { margin:10px 10px 0; color:var(--warning); font-size:13px }
-.track { height:5px; background:var(--line); border-radius:10px; margin:18px 0; overflow:hidden }
-.track::before { display:block; content:""; height:100%; width:70%; background:linear-gradient(90deg,transparent,var(--blue),transparent); animation:sweep 2s ease-in-out infinite alternate }
-@keyframes sweep { from { translate:-50% } to { translate:90% } }
 
 button { transition:background .12s ease-out }
 .bar button:hover, .chip:hover { background:var(--control) }
@@ -151,7 +149,6 @@ button { transition:background .12s ease-out }
 #island[data-issue=true] .detail { max-height:calc(var(--height) - 155px) }
 .status { white-space:nowrap }
 .cards { min-width:0 }
-.compact .mark.unread { margin:0 3px }
 .entry .clip { text-align:left }
 .entry time, .meta time { font-variant-numeric:tabular-nums; white-space:nowrap }
 #island.animate #content > :not(.compact) { animation:reveal .16s ease-out }

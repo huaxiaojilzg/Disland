@@ -245,7 +245,6 @@ function detailView(t) {
       : meta(t,true)}
     ${t.keptUnread ? `<div class="kept">${t.previous ? '历史轮次 · ' : ''}已手动保留未读</div>` : ''}
     <p>${escapeText(t.note)}</p>
-    ${t.kind === 'running' ? '<div class="track"></div>' : ''}
     ${reason ? `<p class="link-error" role="alert">${reason}</p>` : ''}
     <div class="actions"><button class="chip launch" data-open="${t.id}">
       ${icon('launch')}${reason ? '重试打开' : '在 Codex 打开'}</button>${action}</div>
@@ -274,12 +273,21 @@ function measure() {
   }
 }
 
+// Keep rebuilt dots on the document timeline, including after a slow first paint.
+function syncBreathing() {
+  for (const animation of content.getAnimations({subtree:true})) {
+    if (animation.animationName === 'breathe') animation.startTime = 0;
+  }
+}
+matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',syncBreathing);
+
 function render(focusSelector, animate=false) {
   if (!board) return;
   const screen = current();
   if (screen.view !== 'compact' || board.muteGreeting) endGreeting();
   setHandle();
   island.classList.toggle('animate', animate);
+  island.classList.toggle('has-running', board.health !== 'offline' && board.tasks.some(t => t.kind === 'running'));
   island.dataset.view = screen.view;
   island.dataset.issue = Boolean(issueText());
   root.classList.toggle('nap', board.shortlist.length === 0 && !issueText());
@@ -309,6 +317,7 @@ function render(focusSelector, animate=false) {
     target?.focus({preventScroll:true});
   }
   measure();
+  syncBreathing();
 }
 
 function rememberPosition() {
