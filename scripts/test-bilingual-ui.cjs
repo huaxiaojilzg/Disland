@@ -79,6 +79,20 @@ async function verify(browser, locale) {
   assert.equal(await frame.locator('.greet-copy').textContent(),en?'All done, meow!':'做好啦，喵！');
   await checkView('compact','greeting',986,152);
 
+  await demoAction('notify');
+  await frame.locator('#flash button').waitFor();
+  await checkView('compact','alert',986,126);
+  await frame.locator('#flash button').click();
+  await island.locator('[data-action=notificationSettings]').click();
+  await island.locator('[data-notify=preview]').click();
+  await island.locator('[data-notify=preview][aria-checked=true]').waitFor();
+  await checkView('notificationSettings','preferences',832,114);
+  await island.locator('[data-action=back]').click();
+  await checkView('notifications','inbox',832,114);
+  await island.locator('[data-action=notificationSettings]').click();
+  await island.locator('[data-notify=disable]').click();
+  await island.locator('[data-notify=enable]').waitFor();
+
   // Use the same asynchronous message path as a user switching languages.
   await demoAction('list');
   await island.locator('[data-filter=unread]').click();

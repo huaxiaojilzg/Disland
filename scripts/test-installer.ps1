@@ -1,13 +1,44 @@
 #requires -Version 7.4
 # Uses the real current-user uninstall entry and Start menu. Never replace a user's installation.
-param()
+param(
+    [ValidateSet('Local','IdentityTest','Signed')][string]$Mode = 'Local',
+    [string]$PreviousInstaller
+)
 
 $ErrorActionPreference = 'Stop'
 $target = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\target'))
 $built = Get-Item -LiteralPath "$target\x86_64-pc-windows-msvc\release\disland.exe"
 $version = $built.VersionInfo.ProductVersion
-$output = "$target\installer\$version"
+$location = @{ Local='installer'; Signed='signed'; IdentityTest='identity-test' }[$Mode]
+$output = "$target\$location\$version"
+if ($Mode -ne 'Local') { $built = Get-Item -LiteralPath "$output\identity\disland.exe" }
 $setup = Get-Item -LiteralPath "$output\Disland-$version-windows-x64-setup.exe"
+if ($Mode -eq 'Signed') {
+    . "$PSScriptRoot\build-identity.ps1"
+    $signer = (Get-AuthenticodeSignature -LiteralPath $setup.FullName).SignerCertificate.Thumbprint
+    foreach ($file in $built.FullName, $setup.FullName, "$output\identity\Disland.identity.msix", "$output\identity\identity.ps1") {
+        Assert-DislandSignature $file $signer
+    }
+    # Windows PowerShell includes the Appx commands even on systems where
+    # the module cannot be loaded in PowerShell 7.
+    function Assert-NoDislandIdentity {
+        & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command '
+            $ErrorActionPreference = "Stop"
+            if (Get-AppxPackage -Name "huaxiaojilzg.Disland") { exit 1 }
+            exit 0'
+        if ($LASTEXITCODE) { throw 'Expected no registered Disland package in the test profile.' }
+    }
+    Assert-NoDislandIdentity
+}
+if ($PreviousInstaller) {
+    $previous = Get-Item -LiteralPath $PreviousInstaller
+    if ($previous.VersionInfo.FileVersionRaw -ge $built.VersionInfo.FileVersionRaw -or
+        $previous.VersionInfo.ProductName.Trim() -ne 'Disland') { throw 'Expected an earlier Disland setup.' }
+    $priorHash = (Get-FileHash -LiteralPath $previous.FullName -Algorithm SHA256).Hash
+    if ((Get-Content -LiteralPath (Join-Path $previous.Directory 'SHA256SUMS.txt') -Raw).Trim() -ne "$priorHash  $($previous.Name)") {
+        throw 'Older installer checksum mismatch.'
+    }
+}
 $checksum = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash
 if ((Get-Content -LiteralPath "$output\SHA256SUMS.txt" -Raw).Trim() -ne "$checksum  $($setup.Name)") {
     throw 'Setup checksum mismatch. Rebuild before testing.'
@@ -38,7 +69,7 @@ function Test-DislandRegistration {
     if (!(Test-Path -LiteralPath $key)) { return $false }
     $entry = Get-ItemProperty -LiteralPath $key
     return $entry.InstallLocation.TrimEnd('\') -eq $dir -and
-        $entry.UninstallString -eq "`"$uninstaller`"" -and $entry.DisplayVersion -eq $version
+        $entry.UninstallString -eq "`"$uninstaller`""
 }
 
 try {
@@ -49,10 +80,28 @@ try {
     '{"language":"en","baseline":42,"hide_tether":true,"marks":{"test/turn":false}}' | Set-Content -LiteralPath $state
     $before = (Get-FileHash -LiteralPath $state).Hash
     $shell = New-Object -ComObject WScript.Shell
+    if ($PreviousInstaller) {
+        Invoke-DislandSetup $previous.FullName 'previous' "/DIR=`"$dir`" /LANG=zhCN"
+        if (!(Test-DislandRegistration) -or (Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw -ne $previous.VersionInfo.FileVersionRaw) {
+            throw 'Older installation failed.'
+        }
+    }
     foreach ($stage in 'install', 'reinstall') {
         $language = if ($stage -eq 'install') { 'zhCN' } else { 'en' }
         Invoke-DislandSetup $setup.FullName $stage "/DIR=`"$dir`" /LANG=$language"
-        if (!(Test-DislandRegistration)) { throw 'Unexpected current-user uninstall entry.' }
+        if (!(Test-DislandRegistration) -or (Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $version) {
+            throw 'Unexpected current-user uninstall entry.'
+        }
+        if ($Mode -ne 'Local') {
+            foreach ($file in 'identity.ps1','Disland.identity.msix','Assets\StoreLogo.png','Assets\Square44x44Logo.png','Assets\Square150x150Logo.png') {
+                if ((Get-FileHash -LiteralPath "$dir\$file").Hash -ne (Get-FileHash -LiteralPath "$output\identity\$file").Hash) {
+                    throw 'Identity input mismatch.'
+                }
+            }
+            $probe = Start-Process -FilePath $exe -ArgumentList '--check-identity' -WindowStyle Hidden -PassThru -Wait
+            if (($Mode -eq 'Signed') -ne ($probe.ExitCode -eq 0)) { throw 'Unexpected package identity.' }
+            if ($Mode -eq 'Signed') { Assert-DislandSignature $uninstaller $signer }
+        }
         if ((Get-ItemPropertyValue -LiteralPath $key -Name 'Inno Setup: Language') -ne $language) {
             throw "Unexpected installer language for $stage."
         }
@@ -80,4 +129,6 @@ foreach ($path in $dir, $key, $menu, $desktop) {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left an unexpected entry. See $run" }
 }
 if ((Get-FileHash -LiteralPath $state).Hash -ne $before) { throw 'Profile was changed.' }
+if ($Mode -eq 'Signed') { Assert-NoDislandIdentity }
+if ($PreviousInstaller) { Write-Host "Verified upgrade from $($previous.VersionInfo.FileVersionRaw)." }
 Write-Host "Verified Disland $version setup, reinstall, --check, uninstall and profile retention."

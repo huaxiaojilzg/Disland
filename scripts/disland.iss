@@ -24,6 +24,10 @@ Compression=lzma2
 SolidCompression=yes
 SetupMutex=Local\huaxiaojilzg.Disland.Setup
 CloseApplications=no
+#ifdef ProductionSigning
+SignTool=dislandsign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -36,6 +40,10 @@ en.Busy=Cannot update the program file. Exit Disland from the system tray and ch
 zhCN.Busy=无法修改程序文件。请先从系统托盘退出 Disland，并确认安装目录可写。
 en.Newer=A newer version of Disland is already installed. Uninstall it before installing this version.
 zhCN.Newer=当前目录已安装较新版本的 Disland。如需回退，请先卸载已有版本。
+en.IdentityFailed=Windows could not register the package identity. Codex tasks will still work. Notification access may be limited.
+zhCN.IdentityFailed=Windows 未能注册应用身份。Codex 任务仍可使用，系统通知功能可能受限。
+en.IdentityRemovalFailed=Windows could not unregister the notification identity. Check installed apps after uninstalling.
+zhCN.IdentityRemovalFailed=Windows 未能注销通知身份。卸载后请检查已安装的应用列表。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -43,6 +51,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+#ifdef IdentityDir
+Source: "{#IdentityDir}\Disland.identity.msix"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#IdentityDir}\identity.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#IdentityDir}\Assets\*.png"; DestDir: "{app}\Assets"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{userprograms}\Disland"; Filename: "{app}\disland.exe"
@@ -110,3 +123,33 @@ begin
   if not Result then
     SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK);
 end;
+
+#ifdef IdentityDir
+function ManageIdentity(Operation: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -File "' + ExpandConstant('{app}\identity.ps1') +
+    '" -Operation ' + Operation, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
+    and (Code = 0);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then begin
+    if not ManageIdentity('Register') then begin
+      Log('Disland identity registration unavailable');
+      SuppressibleMsgBox(CustomMessage('IdentityFailed'), mbInformation, MB_OK, IDOK);
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then begin
+    if not ManageIdentity('Unregister') then
+      SuppressibleMsgBox(CustomMessage('IdentityRemovalFailed'), mbInformation, MB_OK, IDOK);
+  end;
+end;
+#endif

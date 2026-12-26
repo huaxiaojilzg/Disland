@@ -1,6 +1,6 @@
 [package]
 name = "disland"
-version = "0.2.7"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Windows desktop island for local Codex tasks"
@@ -15,7 +15,14 @@ time = { version = "0.3", default-features = false, features = ["parsing"] }
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 wry = { version = "0.58.2", default-features = false }
+windows-future = "0.3.2"
 windows = { version = "0.62.2", features = [
+    "ApplicationModel",
+    "Foundation",
+    "Security_Cryptography_Core",
+    "Storage_Streams",
+    "UI_Notifications_Management",
+    "Win32_System_WinRT",
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Variant",

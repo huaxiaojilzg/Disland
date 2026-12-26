@@ -17,6 +17,7 @@ pub enum Command {
     SetLanguage(Language),
     ToggleTether,
     ToggleGreeting,
+    Notifications(crate::notifications::Preferences),
     Stop,
 }
 
@@ -95,6 +96,10 @@ impl Engine {
             }
             Command::ToggleGreeting => {
                 self.settings.mute_greeting = !self.settings.mute_greeting;
+                self.dirty = true;
+            }
+            Command::Notifications(options) => {
+                self.settings.notifications = options;
                 self.dirty = true;
             }
             Command::Stop => unreachable!("handled by the worker"),

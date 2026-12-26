@@ -90,6 +90,10 @@ pub struct Board {
     pub locale: Locale,
     pub hide_tether: bool,
     pub mute_greeting: bool,
+    // Passed to the native notification controller on startup. The WebView
+    // only gets the filtered view, never the saved application identifiers.
+    #[serde(skip)]
+    pub notifications: crate::notifications::Preferences,
     pub health: Health,
     pub last_sync: Option<u64>,
     pub save_failed: bool,
@@ -165,6 +169,7 @@ impl Board {
             locale: settings.language.resolve(),
             hide_tether: settings.hide_tether,
             mute_greeting: settings.mute_greeting,
+            notifications: settings.notifications.clone(),
             ..Self::default()
         }
     }

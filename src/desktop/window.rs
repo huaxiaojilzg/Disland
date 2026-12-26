@@ -31,6 +31,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 PostMessageW(hwnd, BLUR, 0, 0);
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_POWERBROADCAST => {
+                if msg == WM_POWERBROADCAST
+                    && matches!(
+                        wp as u32,
+                        PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
+                    )
+                {
+                    PostMessageW(hwnd, super::RESUME, 0, 0);
+                }
                 PostMessageW(hwnd, METRICS, 0, 0);
             }
             WM_CLOSE | WM_DESTROY => {

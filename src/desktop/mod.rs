@@ -1,8 +1,11 @@
 mod client;
 mod links;
+mod notifications;
 mod screen;
 mod tray;
 mod window;
+
+pub(crate) use notifications::packaged as has_identity;
 
 use crate::{
     engine::{Command, Worker},
@@ -34,6 +37,7 @@ const BLUR: u32 = WM_APP + 3;
 const METRICS: u32 = WM_APP + 4;
 const ACTIVATE: u32 = WM_APP + 5;
 const RESTORE_TRAY: u32 = WM_APP + 6;
+const RESUME: u32 = WM_APP + 7;
 const TIMER: usize = 1;
 const CHECK_FOCUS: usize = 2;
 const SETTLE_REGION: usize = 3;
@@ -62,6 +66,7 @@ fn html() -> String {
         .replace("/* island.css */", include_str!("../../ui/island.css"))
         .replace("/* strings.js */", include_str!("../../ui/strings.js"))
         .replace("/* companion.js */", include_str!("../../ui/companion.js"))
+        .replace("/* alerts.js */", include_str!("../../ui/alerts.js"))
         .replace("/* island.js */", include_str!("../../ui/island.js"))
 }
 
@@ -92,6 +97,9 @@ enum PageEvent {
     SetLanguage {
         language: Language,
     },
+    Notification {
+        command: notifications::Action,
+    },
     Menu,
     Refresh,
 }
@@ -100,6 +108,7 @@ enum Update {
     Page(PageEvent),
     Tasks(Board),
     Opened(links::Outcome),
+    Notifications(notifications::Event),
 }
 
 struct App<'a> {
@@ -108,6 +117,7 @@ struct App<'a> {
     tray: Tray,
     screen: Screen,
     worker: &'a Worker,
+    center: notifications::Center,
     opener: links::Opener,
     opening: bool,
     board: Option<Board>,
@@ -118,6 +128,51 @@ struct App<'a> {
 }
 
 impl App<'_> {
+    fn send_notifications(&self, arrivals: &[String]) {
+        if !self.ready {
+            return;
+        }
+        let arrivals = if !arrivals.is_empty()
+            && !self.hidden
+            && self.compact()
+            && self.center.may_alert()
+            && !self.screen.covered(self.hwnd)
+        {
+            arrivals
+        } else {
+            &[]
+        };
+        if let Ok(json) = serde_json::to_string(&(&self.center, arrivals)) {
+            let _ = self
+                .webview
+                .evaluate_script(&format!("window.disland.notifications(...{json})"));
+        }
+    }
+
+    fn notification_update(&mut self, update: Update) {
+        let old = self.center.prefs.clone();
+        let arrivals = match update {
+            Update::Page(PageEvent::Notification { command }) => {
+                self.center.action(command);
+                Vec::new()
+            }
+            Update::Notifications(event) => {
+                let Some(arrivals) = self.center.event(event) else {
+                    return;
+                };
+                arrivals
+            }
+            _ => unreachable!(),
+        };
+        if old != self.center.prefs {
+            let _ = self
+                .worker
+                .sender
+                .send(Command::Notifications(self.center.prefs.clone()));
+        }
+        self.send_notifications(&arrivals);
+    }
+
     fn open_result(&self, outcome: links::Outcome) {
         if let Ok(json) = serde_json::to_string(&outcome) {
             let _ = self
@@ -161,6 +216,9 @@ impl App<'_> {
     fn place(&mut self) {
         if let Some(layout) = self.layout {
             self.hidden = self.screen.covered(self.hwnd);
+            if self.hidden && self.ready {
+                let _ = self.webview.evaluate_script("window.disland.silence()");
+            }
             if self.screen.clip(self.hwnd, layout, &self.outline, false) {
                 self.screen.position(self.hwnd, !self.hidden);
             }
@@ -193,6 +251,7 @@ impl App<'_> {
             Choice::More => self.root_view("list"),
             Choice::Settings => self.root_view("settings"),
             Choice::Refresh => {
+                self.center.refresh(false);
                 let _ = self.worker.sender.send(Command::Refresh);
             }
             Choice::Tether => {
@@ -210,7 +269,14 @@ impl App<'_> {
 
     fn update(&mut self, update: Update) {
         match update {
+            Update::Notifications(_) | Update::Page(PageEvent::Notification { .. }) => {
+                self.notification_update(update)
+            }
             Update::Tasks(board) => {
+                if self.board.is_none() {
+                    self.center.restore(board.notifications.clone());
+                    self.send_notifications(&[]);
+                }
                 let completions = self
                     .board
                     .as_ref()
@@ -239,6 +305,7 @@ impl App<'_> {
                 self.ready = true;
                 self.send_area();
                 self.send_tasks(0);
+                self.send_notifications(&[]);
             }
             Update::Page(PageEvent::Layout {
                 width,
@@ -305,6 +372,7 @@ impl App<'_> {
                 self.open_result(outcome);
             }
             Update::Page(PageEvent::Refresh) => {
+                self.center.refresh(false);
                 let _ = self.worker.sender.send(Command::Refresh);
             }
             Update::Page(PageEvent::ToggleTether {}) => {
@@ -339,6 +407,13 @@ impl App<'_> {
             if msg.hwnd == self.hwnd {
                 match msg.message {
                     WAKE => continue,
+                    RESUME => {
+                        self.center.refresh(true);
+                        if self.ready {
+                            let _ = self.webview.evaluate_script("window.disland.silence()");
+                        }
+                        continue;
+                    }
                     RESTORE_TRAY => {
                         self.tray.add();
                         continue;
@@ -399,7 +474,10 @@ impl App<'_> {
                         }
                         if unsafe { GetForegroundWindow() } != self.hwnd && self.ready {
                             let _ = self.webview.evaluate_script("window.disland.cancelPull()");
-                            if !self.opening && !self.compact() {
+                            if !self.opening
+                                && !self.compact()
+                                && self.center.status != notifications::Status::Requesting
+                            {
                                 self.root_view("compact");
                             }
                         }
@@ -426,6 +504,8 @@ impl App<'_> {
 }
 
 pub fn run(root: PathBuf, data: &Path) -> Result<(), Box<dyn Error>> {
+    let _apartment =
+        notifications::Apartment::enter(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED).ok();
     let Some(window) = Window::create(data)? else {
         return Ok(());
     };
@@ -448,6 +528,8 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Box<dyn Error>> {
     });
     let forward = notify.clone();
     let opener = links::Opener::start(move |result| forward(Update::Opened(result)));
+    let forward = notify.clone();
+    let center = notifications::Center::new(move |event| forward(Update::Notifications(event)));
     let mut context = WebContext::new(Some(data.join("WebView2")));
     // WebView2 reports NavigateToString as a data URI at navigation start,
     // then exposes about:blank as the document URL. Never allow a second page.
@@ -483,6 +565,7 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Box<dyn Error>> {
         tray: Tray::new(hwnd, window.icon),
         screen,
         worker: &worker,
+        center,
         opener,
         opening: false,
         board: None,
@@ -520,6 +603,10 @@ mod tests {
             r#"{"type":"setLanguage","language":"fr"}"#,
             r#"{"type":"setLanguage","language":null}"#,
             r#"{"type":"setLanguage","language":"en","path":"other"}"#,
+            r#"{"type":"notification","command":{"kind":"enable","silent":true}}"#,
+            r#"{"type":"notification","command":{"kind":"dismiss","id":1}}"#,
+            r#"{"type":"notification","command":{"kind":"clearAll"}}"#,
+            r#"{"type":"notification","command":{"kind":"app","key":"a","on":"true"}}"#,
             r#"{"type":"toggleTether","path":"other"}"#,
             r#"{"type":"toggleGreeting","id":"job/one"}"#,
             r#"{"type":"theme","name":"cloud"}"#,
