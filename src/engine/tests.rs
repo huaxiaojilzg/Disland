@@ -18,6 +18,46 @@ struct Fixture {
     index: PathBuf,
 }
 
+#[test]
+fn capture_preferences_persist_without_exposing_them_in_task_payloads() {
+    use crate::capture::{Preferences, Shortcut};
+    let fixture = Fixture::new();
+    let mut engine = fixture.engine();
+    let prefs = Preferences {
+        delay: 5,
+        shortcut: Some(Shortcut {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            key: b'K',
+        }),
+        show_button: false,
+        exclude_history: true,
+    };
+    let board = engine.apply(Command::Capture(prefs));
+    assert_eq!(board.capture, prefs);
+    assert!(
+        serde_json::to_value(&board)
+            .unwrap()
+            .get("capture")
+            .is_none()
+    );
+    assert_eq!(fixture.engine().settings.capture, prefs);
+    engine.apply(Command::Capture(Preferences { delay: 9, ..prefs }));
+    assert_eq!(engine.settings.capture, prefs);
+    let persisted: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.state).unwrap()).unwrap();
+    assert_eq!(
+        persisted["capture"],
+        serde_json::json!({
+            "shortcut":{"ctrl":true,"alt":false,"shift":true,"key":75},
+            "delay":5,"excludeHistory":true,"showButton":false
+        })
+    );
+    engine.apply(Command::Capture(Preferences::default()));
+    assert_eq!(fixture.engine().settings.capture, Preferences::default());
+}
+
 impl Fixture {
     fn new() -> Self {
         let dir = tempdir().unwrap();
@@ -454,6 +494,35 @@ fn unknown_lifecycle_is_partial_and_late_results_and_new_turns_recover() {
 }
 
 #[test]
+fn partial_log_can_verify_only_a_unique_complete_index_title() {
+    let f = Fixture::new();
+    f.append(&format!("{HEADER}\n{START}\nbad event\n"));
+    f.name("renamed");
+    f.name("renamed");
+    let mut engine = f.engine();
+    let board = engine.apply(Command::Refresh);
+    assert_eq!(board.health, Health::Partial);
+    assert!(board.tasks[0].unique_index_title);
+    assert!(
+        !serde_json::to_string(&board)
+            .unwrap()
+            .contains("uniqueIndexTitle")
+    );
+
+    // A duplicate may be absent from the task list precisely because a log
+    // failed to parse. Never decide uniqueness from that list alone.
+    let mut index = OpenOptions::new().append(true).open(&f.index).unwrap();
+    writeln!(index, r#"{{"id":"other","thread_name":"renamed"}}"#).unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    f.name("new name");
+    assert!(engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    write!(index, "unfinished").unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    writeln!(index).unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+}
+
+#[test]
 fn partial_empty_unfinished_and_missing_index_are_distinct() {
     let f = Fixture::new();
     let mut engine = f.engine();
@@ -486,11 +555,16 @@ fn partial_empty_unfinished_and_missing_index_are_distinct() {
     assert_eq!(pending.report.records.oversized, 0);
     f.append(&format!("\n{DONE}\n"));
     let huge = engine.apply(Command::Refresh);
-    assert_eq!(huge.health, Health::Partial);
+    assert_eq!(huge.health, Health::Ready);
     assert_eq!(huge.report.records.oversized, 1);
     assert_eq!(huge.report.records.unfinished, 0);
     assert_eq!(huge.tasks.len(), 1);
     assert_eq!(huge, engine.apply(Command::Retry));
+    f.append("not json\n");
+    let mixed = engine.apply(Command::Refresh);
+    assert_eq!(mixed.health, Health::Partial);
+    assert_eq!(mixed.report.records.oversized, 1);
+    assert_eq!(mixed.report.records.malformed, 1);
     fs::write(&f.log, format!("{HEADER}\n{DONE}\n")).unwrap();
     assert_eq!(engine.apply(Command::Refresh).health, Health::Ready);
 }
@@ -793,17 +867,35 @@ fn task_recovery_keeps_live_language_and_never_enables_notification_access_from_
         ..Default::default()
     };
     engine.apply(Command::Notifications(prefs));
+    let capture = crate::capture::Preferences {
+        shortcut: Some(crate::capture::Shortcut {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            key: b'K',
+        }),
+        delay: 3,
+        exclude_history: false,
+        show_button: true,
+    };
+    engine.apply(Command::Capture(capture));
     engine.apply(mark("work/a", true));
-    engine.apply(Command::Recover { restore: false });
+    assert_eq!(
+        engine.apply(Command::Recover { restore: false }).capture,
+        capture
+    );
+    engine.apply(Command::Capture(Default::default()));
     engine.apply(Command::SetLanguage(Language::English));
     let quiet = crate::notifications::Preferences::default();
     engine.apply(Command::Notifications(quiet.clone()));
     let restored = engine.apply(Command::Recover { restore: true });
+    assert_eq!(restored.capture, crate::capture::Preferences::default());
     assert_eq!(restored.language, Language::English);
     assert_eq!(restored.notifications, quiet);
     assert_eq!(restored.show_titles, Some(false));
     assert_eq!(restored.counts(), (0, 0));
     let restarted = f.engine().apply(Command::Refresh);
+    assert_eq!(restarted.capture, crate::capture::Preferences::default());
     assert_eq!(restarted.language, Language::English);
     assert_eq!(restarted.notifications, quiet);
 }

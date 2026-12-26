@@ -33,17 +33,18 @@
     const blocked = new Set(), allowed = new Set();
     const sources = english ? {mail:{name:'Mail'}, calendar:{name:'Calendar'}, chat:{name:'Project chat'}} : {mail:{name:'邮件'}, calendar:{name:'日历'}, chat:{name:'项目群'}};
     let sampleId = 0;
+    let inspection = null;
     const samples = [];
     function addMessage(source, title, body, age) {
       const key = 'message-'+ ++sampleId;
-      samples.unshift({key,source,title,body,at:Date.now()-age*1000,unread:true});
+      samples.unshift({key,source,title,body,at:Date.now()-age*1000,unread:true,version:sampleId});
       return key;
     }
     function showMessages(keys=[]) {
       for (const [id,s] of Object.entries(sources)) s.on = prefs.whitelist ? allowed.has(id) : !blocked.has(id);
       const items = prefs.enabled ? samples.filter(m=>sources[m.source].on).map(m=>
         prefs.preview ? {...m} : {...m, title:'',body:''}) : [];
-      window.disland.notifications(structuredClone({prefs,quiet:false,status:prefs.enabled?'live':'off',
+      window.disland.notifications(structuredClone({prefs:{...prefs,allowed:[...allowed]},quiet:false,status:prefs.enabled?'live':'off',
         packaged:true,inbox:{items,sources:prefs.enabled ? sources : {}}}),keys);
     }
     function simulateNotification() {
@@ -56,7 +57,8 @@
         addMessage('chat',english?'Alex':'小林',english?'Take a look at the new alerts.':'一起看看新的通知样式吧。',0)].reverse();
       showMessages(keys);
     }
-    function command({kind,key,on,seconds}) {
+    function command({kind,key,on,seconds,request,version}) {
+      if (['disable','preview','conceal','whitelist','app','resetApps'].includes(kind)) inspection = null;
       if (kind==='enable') prefs.enabled=true;
       if (kind==='disable') prefs.enabled=false;
       if (kind==='duration') prefs.seconds=seconds;
@@ -68,7 +70,19 @@
         for (const m of samples) if (kind==='readAll' || m.key===key) m.unread=false;
       }
       const index = samples.findIndex(m=>m.key===key);
-      if (kind==='dismiss' && index>=0) samples.splice(index,1);
+      if (index>=0 && prefs.enabled && sources[samples[index].source].on) {
+        const {title,body} = samples[index];
+        if (kind==='inspect' && !prefs.preview) {
+          inspection = {key,request};
+          window.disland.inspected({key,request,title,body});
+          return;
+        }
+        if (kind==='dismiss' && (title || body) && version===samples[index].version &&
+            (prefs.preview || (inspection?.key===key && inspection.request===request))) {
+          samples.splice(index,1);
+          inspection = null;
+        }
+      }
       showMessages();
     }
     const sensors = ['volume','microphone','power','battery','network','bluetooth','usb'];
@@ -148,6 +162,20 @@
         const task=items.find(t=>t.id===msg.id);
         if(msg.type==='ready') {
           reset(); fit(); paint(); showMessages(); showSystem(); notify({ready:true});
+        } else if(msg.type==='capture') {
+          const {kind,on,shortcut,seconds}=msg.command;
+          if (['region','screen'].includes(kind)) {
+            note('截图编辑器仅在 Windows 客户端中打开。演示不会读取屏幕或剪贴板。');
+          } else {
+            const state=structuredClone(captureState);
+            if (kind==='delay') state.prefs.delay=seconds;
+            if (kind==='shortcut') {
+              state.prefs.shortcut=shortcut;
+              state.registered=!!shortcut;
+            }
+            if (kind==='showButton' || kind==='excludeHistory') state.prefs[kind]=on;
+            window.disland.capture(state);
+          }
         } else if(msg.type==='system') {
           toggleSensor(msg.setting,msg.on);
         } else if(msg.type==='notification') {
@@ -220,7 +248,7 @@
         location.reload();
       } else if(['compact','list','overview'].includes(action)){
         window.disland.rootView(action);
-        note(action==='list'?'点状态看本轮详情，点标题模拟回到会话。':'点按小猫也能切换面板。试试 Esc 逐级返回。');
+        note(action==='list'?'点任务看本轮详情，点「在 Codex 打开」模拟回到会话。':'点按小猫也能切换面板。试试 Esc 逐级返回。');
       }
     });
   })();
@@ -228,6 +256,7 @@
   <script src="../../../ui/support.js"></script>
   <script src="../../../ui/alerts.js"></script>
   <script src="../../../ui/system.js"></script>
+  <script src="../../../ui/capture.js"></script>
   <script src="../../../ui/island.js"></script>
 </body>
 </html>

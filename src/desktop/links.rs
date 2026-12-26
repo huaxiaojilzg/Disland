@@ -84,13 +84,16 @@ impl Opener {
                     break;
                 }
                 let result = if initialized {
+                    // A launch can create a blank window before ShellExecute
+                    // returns. Classify the start before handing off the URI.
+                    let cold = !client::has_window();
                     // A queued click must not launch an app over a different
                     // foreground window the user has since switched to.
                     if origin == 0 || client::foreground() != origin {
                         Outcome::Unconfirmed
                     } else {
                         let outcome = dispatch(&request);
-                        client::confirm(&request, origin, outcome, &stop)
+                        client::confirm(&request, origin, outcome, cold, &stop)
                     }
                 } else {
                     Outcome::Failed
@@ -173,6 +176,7 @@ mod tests {
                 previous: false,
                 kept_unread: false,
                 title: "https://invalid.example/".into(),
+                unique_index_title: false,
                 phase: Phase::Completed,
                 activity: None,
                 duration_ms: None,
@@ -219,6 +223,13 @@ mod tests {
         assert_eq!(rule(&board), Never);
         board.tasks[0].title = "新的标题".into();
         board.health = Health::Partial;
+        assert_eq!(rule(&board), Never);
+        board.tasks[0].unique_index_title = true;
+        assert_eq!(rule(&board), VerifyOnly);
+        board.report.index = Some(crate::diagnostics::Issue::Damaged);
+        assert_eq!(rule(&board), Never);
+        board.report.index = None;
+        board.health = Health::Offline;
         assert_eq!(rule(&board), Never);
     }
 

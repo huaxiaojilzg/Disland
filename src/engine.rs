@@ -43,6 +43,7 @@ pub enum Command {
     ToggleGreeting,
     Notifications(crate::notifications::Preferences),
     System(crate::system::Preferences),
+    Capture(crate::capture::Preferences),
     Stop,
 }
 
@@ -182,6 +183,13 @@ impl Engine {
     fn snapshot(&self, now: u64) -> Board {
         let mut board = Board::from_tasks(&self.tasks, &self.settings, now, &self.hidden);
         board.health = self.health;
+        if self.health == Health::Partial {
+            for task in &mut board.tasks {
+                if let Some((thread, _)) = task.id.split_once('/') {
+                    task.unique_index_title = self.source.unique_index_title(thread, &task.title);
+                }
+            }
+        }
         if self.health != Health::Ready {
             board.last_sync = self.last_sync;
         }
@@ -204,6 +212,7 @@ impl Engine {
                 | Command::ToggleTether
                 | Command::ToggleGreeting
                 | Command::Notifications(_)
+                | Command::Capture(_)
                 | Command::System(_)
                 | Command::Titles(false)
         );
@@ -215,6 +224,8 @@ impl Engine {
                     match Settings::load(&self.state_file) {
                         Ok(mut settings) => {
                             settings.show_titles = Some(false);
+                            // A repaired task profile must not register an old global key.
+                            settings.capture = self.settings.capture;
                             self.reload(settings);
                             self.dirty = true;
                         }
@@ -249,6 +260,12 @@ impl Engine {
             Command::ToggleGreeting => {
                 self.settings.mute_greeting = !self.settings.mute_greeting;
                 self.dirty = true;
+            }
+            Command::Capture(options) => {
+                if options.valid() && self.settings.capture != options {
+                    self.settings.capture = options;
+                    self.dirty = true;
+                }
             }
             Command::System(options) => {
                 self.settings.system = options;

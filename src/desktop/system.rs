@@ -237,6 +237,11 @@ impl Session {
         }
         if p.bluetooth && (poll || dirty.devices) {
             next.bluetooth = sensors::bluetooth(&self.salt);
+            next.bluetooth_radio = if next.bluetooth.is_none() {
+                sensors::bluetooth_radio()
+            } else {
+                None
+            };
         }
         if poll {
             self.poll = now;
@@ -383,12 +388,14 @@ mod tests {
             };
             let s = &sample.snapshot;
             println!(
-                "available: volume={} microphone={} power={} network={} bluetooth={} usb={} quiet={}",
+                "available: volume={} microphone={} power={} battery_percent={} network={} bluetooth_audio={} bluetooth_radio={:?} usb={} quiet={}",
                 s.volume.is_some(),
                 s.microphone.is_some(),
                 s.power.is_some(),
+                s.power.is_some_and(|p| p.percent.is_some()),
                 s.network.is_some(),
                 s.bluetooth.is_some(),
+                s.bluetooth_radio,
                 s.usb.is_some(),
                 s.quiet.is_some()
             );

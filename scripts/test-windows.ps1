@@ -2,12 +2,16 @@
 <#
 Run on an interactive Windows desktop with a primary work area of at least
 800 x 540 logical pixels. Only synthetic sessions are passed to the child.
+The separate -ScreenshotFlow switch reads the visible desktop. Use it only
+on a dedicated, sanitized test desktop. It never saves or copies the image.
 #>
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\disland.exe'),
     [switch]$Capture,
     [switch]$PostClicks,
-    [switch]$ProductOnly
+    [switch]$ProductOnly,
+    [switch]$LiveSignals,
+    [switch]$ScreenshotFlow
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
@@ -48,6 +52,31 @@ public static class DislandSmoke {
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int x, int y, int w, int h);
     [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr r, int x, int y);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr r);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Rect r);
+    public static bool HasSize(IntPtr h, int w, int height) {
+        return GetWindowRect(h, out Rect r) && r.right-r.left==w && r.bottom-r.top==height;
+    }
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int id);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent,IntPtr after,string cls,string title);
+    public static IntPtr Owned(int pid, IntPtr parent, string cls, string title) {
+        IntPtr h = IntPtr.Zero;
+        while ((h=FindWindowExW(parent,h,cls,title))!=IntPtr.Zero) {
+            int id;
+            if(GetWindowThreadProcessId(h,out id)==0 || id!=pid || !IsWindowVisible(h)) continue;
+            if(title=="Disland · 截图编辑") {
+                Point p = new Point{x=0,y=0};
+                if(!ScreenToClient(h,ref p) || p.x!=0 || p.y!=0) continue;
+            }
+            return h;
+        }
+        return IntPtr.Zero;
+    }
 }
 '@
 }
@@ -74,6 +103,17 @@ function Wait-Island([scriptblock]$Query, [string]$Message) {
             ForEach-Object { $_.Current.Name }) -join ','
     }
     throw "Timeout waiting for $Message (window $size, focused=$focused, controls=$view)"
+}
+
+function Read-TestProfile {
+    # Do not block an atomic rename when polling an in-flight preference save.
+    $stream = [IO.File]::Open($state, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+        $reader = [IO.StreamReader]::new($stream)
+        try { $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
 }
 
 function New-TestSessions {
@@ -285,6 +325,97 @@ function Get-OpenCount {
     @(Get-IslandButtons | Where-Object { $_.Current.Name -like '在 Codex 打开，*' }).Count
 }
 
+function Wait-CaptureControl([string]$Title,[string]$Class='Disland.Capture',[IntPtr]$Parent=0) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $h = [DislandSmoke]::Owned($app.Id,$Parent,$Class,$Title)
+        if ($h -ne 0) { Write-Verbose "Found control $Title"; return $h }
+        if ($app.HasExited) { throw "Test process exited during $Title" }
+        Start-Sleep -Milliseconds 10
+    } while ($watch.Elapsed.TotalSeconds -lt 10)
+    throw "Missing native capture control $Title. Check the interactive desktop and capture permissions."
+}
+
+function Test-ScreenshotFlow {
+    New-TestSessions
+    $app = Start-TestIsland
+    try {
+        $window = Wait-Island { Get-TestWindow } 'capture test'
+        $null = Wait-Preview
+        $main = $window.Current.NativeWindowHandle
+        Invoke-Button '展开任务速览'
+        Invoke-Button '截图'
+        $overlay = Wait-CaptureControl 'Disland · 截图编辑'
+        Assert-Island (![DislandSmoke]::IsWindowVisible($main)) 'Island was not hidden'
+        [DislandSmoke]::Pointer($overlay,160,170,0x201,1)
+        [DislandSmoke]::Pointer($overlay,650,470,0x200,1)
+        [DislandSmoke]::Pointer($overlay,650,470,0x202,0)
+        $bar = Wait-CaptureControl '截图工具栏'
+        $rectangle = Wait-CaptureControl '矩形' 'Button' $bar
+        $save = Wait-CaptureControl '保存' 'Button' $bar
+        $undo = Wait-CaptureControl '撤销' 'Button' $bar
+        $pin = Wait-CaptureControl '固定' 'Button' $bar
+        [void][DislandSmoke]::PostMessageW($rectangle,0xF5,0,0)
+        Start-Sleep -Milliseconds 35
+        [DislandSmoke]::Pointer($overlay,185,195,0x201,1)
+        [DislandSmoke]::Pointer($overlay,420,390,0x200,1)
+        [DislandSmoke]::Pointer($overlay,420,390,0x202,0)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![DislandSmoke]::IsWindowEnabled($undo) -and $timer.Elapsed.TotalSeconds -lt 3) {
+            Start-Sleep -Milliseconds 5
+        }
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Rectangle not committed before saving'
+        # Enlarge the crop directly in the rectangle tool. A cancelled save
+        # must preserve the new dimensions as well as the first annotation.
+        [DislandSmoke]::Pointer($overlay,653,473,0x201,1)
+        [DislandSmoke]::Pointer($overlay,723,508,0x200,1)
+        [DislandSmoke]::Pointer($overlay,723,508,0x202,0)
+        $redo = Wait-CaptureControl '重做' 'Button' $bar
+        [void][DislandSmoke]::PostMessageW($undo,0xF5,0,0)
+        $null = Wait-Island { [DislandSmoke]::IsWindowEnabled($redo) } 'resize undo'
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Resize undo also removed the annotation'
+        [void][DislandSmoke]::PostMessageW($redo,0xF5,0,0)
+        $null = Wait-Island { ![DislandSmoke]::IsWindowEnabled($redo) } 'resize redo'
+        [void][DislandSmoke]::PostMessageW($save,0xF5,0,0)
+        $picker = Wait-CaptureControl '另存为 PNG' '#32770'
+        # Exercise a modal interval longer than the normal blur grace period.
+        Start-Sleep -Milliseconds 300
+        [void][DislandSmoke]::PostMessageW($picker,0x10,0,0)
+        $timer.Restart()
+        while ([DislandSmoke]::IsWindow($picker) -and $timer.Elapsed.TotalSeconds -lt 10) {
+            Start-Sleep -Milliseconds 10
+        }
+        Assert-Island (![DislandSmoke]::IsWindow($picker)) 'Save dialog did not close'
+        Assert-Island ([DislandSmoke]::IsWindowVisible($overlay)) 'Save cancellation closed the editor'
+        Assert-Island ([DislandSmoke]::IsWindowEnabled($undo)) 'Save cancellation lost the annotation'
+        [void][DislandSmoke]::PostMessageW($pin,0xF5,0,0)
+        $dialog = Wait-CaptureControl 'Disland' '#32770'
+        $yes = [DislandSmoke]::GetDlgItem($dialog,6)
+        Assert-Island ($yes -ne 0) 'First pin confirmation missing'
+        [void][DislandSmoke]::PostMessageW($yes,0xF5,0,0)
+        $pinned = Wait-CaptureControl 'Disland · #1'
+        $null = Wait-Island { [DislandSmoke]::IsWindowVisible($main) } 'island restoration'
+        Assert-Island ([DislandSmoke]::HasSize($pinned,560,335)) 'Pin did not use the resized 560 x 335 crop'
+        Assert-Island (![DislandSmoke]::IsWindow($overlay)) 'Overlay still present'
+        [void][DislandSmoke]::PostMessageW($pinned,0x10,0,0)
+        $null = Wait-Island { ![DislandSmoke]::IsWindow($pinned) } 'pin closure'
+        $null = Wait-Preview
+        Write-Output 'PASS: overview, hidden island, capture, region, rectangle, resize, undo/redo, save cancellation, pin confirmation, 560 x 335 pin and independent close'
+    } catch {
+        # Cleanup can also fail if a modal dialog is still open.
+        Write-Warning "Screenshot flow failed at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+        throw
+    } finally {
+        if (!$app.HasExited) {
+            $picker = [DislandSmoke]::Owned($app.Id,0,'#32770','另存为 PNG')
+            if ($picker -ne 0) { [void][DislandSmoke]::PostMessageW($picker,0x10,0,0) }
+            $dialog = [DislandSmoke]::Owned($app.Id,0,'#32770','Disland')
+            if ($dialog -ne 0) { [void][DislandSmoke]::PostMessageW($dialog,0x10,0,0) }
+        }
+        Stop-TestIsland
+    }
+}
+
 function Test-CompactWindow {
     $h = $window.Current.NativeWindowHandle
     $scale = [DislandSmoke]::GetDpiForWindow($h) / 96
@@ -339,6 +470,21 @@ function Test-TrayPrivacy {
     $private = Wait-Preview '未读 1'
     Assert-Island (!$private.Current.Name.Contains('优化搜索体验')) 'Tray command left a title visible'
     Save-TestImage 'tray-hide'
+    Invoke-Button '展开任务速览'
+    Invoke-Button '查看未读任务，1 项'
+    $unread = Wait-Island {
+        Get-IslandButtons | Where-Object { $_.Current.Name -match '^查看详情，未读，已完成，任务 \d+$' }
+    } 'anonymous unread task'
+    $label = $unread.Current.Name
+    $number = ($label -split '，')[-1]
+    Invoke-Button $label
+    $null = Wait-Button '标为未读'
+    $null = Wait-Island { Get-IslandText ('^' + [regex]::Escape($number) + '$') } 'same anonymous detail after read'
+    Save-TestImage 'anonymous-read'
+    Invoke-Button '返回'
+    $null = Wait-Button '未读 0'
+    Invoke-Button '全部 6'
+    $null = Wait-Button "查看详情，已读，已完成，$number"
 }
 
 function Test-StartupMessage([string]$Folder,[string]$Reason) {
@@ -397,7 +543,7 @@ function Test-ProductFlows {
         $app = Start-TestIsland
         $window = Wait-Island { Get-TestWindow } 'first launch'
         Set-TestLanguage
-        $null = Wait-Preview '未找到会话目录'
+        $null = Wait-Preview '暂时无法同步 Codex 任务'
         Invoke-Button '展开任务速览'
         $null = Wait-Button '仅显示数量'
         Save-TestImage 'privacy-intro'
@@ -406,6 +552,16 @@ function Test-ProductFlows {
         Invoke-Button '模拟完成'
         $null = Wait-Button '查看示例结果'
         Save-TestImage 'sample'
+        Invoke-Button '查看示例结果'
+        $null = Wait-Island { Get-IslandText '周报已整理完成' } 'sample detail'
+        Invoke-Button '返回'
+        Invoke-Button '退出示例'
+        Invoke-Button '诊断'
+        Invoke-Button '体验示例'
+        Invoke-Button '退出示例'
+        $null = Wait-Button '预览诊断摘要'
+        Invoke-Button '返回'
+        Invoke-Button '体验示例'
         New-Item -ItemType Directory -Path $sessions | Out-Null
         Start-Sleep -Milliseconds 2300
         $afterDemo = if (Test-Path -LiteralPath $state) { [IO.File]::ReadAllText($state) }
@@ -447,18 +603,27 @@ function Test-ProductFlows {
         $null = Wait-Button '从速览暂时隐藏'
         Save-TestImage 'pending'
         Invoke-Button '从速览暂时隐藏'
+        $null = Wait-Button '恢复速览'
+        Invoke-Button '返回'
+        Invoke-Button '查看已隐藏任务'
+        Invoke-Button "查看详情，待确认 · 已隐藏，$sample"
         Invoke-Button '恢复速览'
         $null = Wait-Button '从速览暂时隐藏'
+        Invoke-Button '返回'
+        Invoke-Button '返回'
+        Invoke-Button "查看详情，待确认，$sample"
         @{type='event_msg';payload=@{type='task_failed';turn_id='a';completed_at=$at+2}} |
             ConvertTo-Json -Compress | Add-Content -LiteralPath $log -Encoding utf8
         $null = Wait-Button '标为已读'
         Invoke-Button '返回'
         $null = Wait-Button "在 Codex 打开，未读，失败，$sample"
         Save-TestImage 'failure'
-        Invoke-Button '更多'
+        Invoke-Button '1 项失败'
+        $null = Wait-Button '未读 1'
         Invoke-Button "查看详情，未读，失败，$sample"
         $null = Wait-Button '标为未读'
         Invoke-Button '返回'
+        Invoke-Button '全部 1'
         $null = Wait-Button "查看详情，已读，失败，$sample"
         Stop-TestIsland
         $backups = Join-Path $dataDir 'backups'
@@ -470,7 +635,7 @@ function Test-ProductFlows {
         $app = Start-TestIsland
         $window = Wait-Island { Get-TestWindow } 'damaged restart'
         Set-TestLanguage
-        $null = Wait-Preview '未找到会话目录 · 本地状态未保存'
+        $null = Wait-Preview '暂时无法同步 Codex 任务 · 本地状态未保存'
         Invoke-Button '展开任务速览'
         Invoke-Button '诊断'
         $null = Wait-Button '预览诊断摘要'
@@ -490,11 +655,15 @@ function Test-ProductFlows {
         Invoke-Button '备份并重置'
         Invoke-Button '确认重置'
         $copy = Join-Path $backups 'state-2.json'
-        $null = Wait-Island { (Test-Path -LiteralPath $copy) -and [IO.File]::ReadAllText($state) -ne $damaged } 'backup and reset'
+        # Wait for the visible receipt before reading the profile. A PowerShell
+        # reader can deny delete sharing while Rust atomically replaces it.
+        $null = Wait-Island { Get-IslandText '^已重置' } 'reset receipt'
+        Assert-Island ((Test-Path -LiteralPath $copy) -and [IO.File]::ReadAllText($state) -ne $damaged) 'Backup and reset did not finish'
         Assert-Island ([IO.File]::ReadAllText($copy) -eq $damaged) 'Original was not preserved exactly'
         Invoke-Button '还原备份'
         Invoke-Button '确认还原'
-        $null = Wait-Island { (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).marks.'private-demo/a' -eq $true } 'restore last valid backup'
+        $null = Wait-Island { Get-IslandText '^已还原最近可用的备份' } 'restore receipt'
+        Assert-Island ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).marks.'private-demo/a' -eq $true) 'Missing read marker after restore'
         Stop-TestIsland
         Assert-Island ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).show_titles -eq $false) 'Restore exposed titles'
         Write-Output 'PASS: first launch, sample isolation, privacy, pending, failure, read state, diagnostics, cancellation, backup and recovery'
@@ -503,10 +672,145 @@ function Test-ProductFlows {
     }
 }
 
+function Invoke-TestToast([string]$SenderId, [string]$Action) {
+    # Windows PowerShell provides the WinRT projections. Never request access,
+    # read the notification history or remove anything outside our own tag.
+    powershell.exe -NoProfile -NonInteractive -Command {
+        param($senderId, $action)
+        $ErrorActionPreference = 'Stop'
+        $manager = [Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
+        if ($action -eq 'remove') {
+            $manager::History.Remove('probe','Disland',$senderId)
+            return
+        }
+        $xml = [Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]::new()
+        $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Disland test</text><text>Local notification check</text></binding></visual><audio silent="true"/></toast>')
+        $toast = [Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]::new($xml)
+        $toast.Tag = 'probe'
+        $toast.Group = 'Disland'
+        $toast.SuppressPopup = $true
+        $toast.ExpirationTime = [DateTimeOffset]::Now.AddMinutes(2)
+        $notifier = $manager::CreateToastNotifier($senderId)
+        # Setting may be absent until the sender has published its first toast.
+        if ($null -ne $notifier.Setting -and $notifier.Setting -ne 'Enabled') {
+            throw "Windows test notification setting: $($notifier.Setting)"
+        }
+        $notifier.Show($toast)
+    } -Args $SenderId,$Action
+    if ($LASTEXITCODE -ne 0) { throw "Windows test toast failed ($Action)" }
+}
+
+function Get-IslandText([string]$Pattern) {
+    $filter = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+    $window.FindAll([Windows.Automation.TreeScope]::Descendants, $filter) |
+        Where-Object { $_.Current.Name -match $Pattern } | Select-Object -First 1
+}
+
+function Test-LiveSignals {
+    # Separate opt-in run. Even if other notifications arrive, this profile
+    # accepts only our temporary sender and never enables text previews.
+    New-TestSessions
+    $id = 'Disland.Test.' + [guid]::NewGuid().ToString('N')
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($id))
+    $profileData = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json -AsHashtable
+    $profileData.notifications = @{enabled=$true; preview=$false; whitelist=$true; allowed=@([Convert]::ToHexString($hash).ToLowerInvariant())}
+    $profileData | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $state -Encoding utf8
+    $script:app = Start-TestIsland
+    $script:window = Wait-Island { Get-TestWindow } 'test window'
+    Invoke-Button '展开任务速览'
+    Invoke-Button '灵动岛设置'
+    Invoke-Button '系统状态'
+    Invoke-Button '全部开启'
+    $null = Wait-Button '全部关闭'
+    # WebView exposes switch descriptions in the document text range.
+    $doc = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document))
+    $pattern = $doc.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+    $readings = Wait-Island {
+        $lines = $pattern.DocumentRange.GetText(600) -split '\r?\n'
+        if ($lines -contains '全部关闭' -and $lines -notcontains '正在读取状态' -and $lines -contains 'USB 设备提醒') {
+            $lines
+        }
+    } 'system status'
+    foreach ($label in '输出音量提醒','麦克风静音提醒','电源连接提醒','低电量提醒','网络连接提醒','蓝牙音频提醒','USB 设备提醒') {
+        $i = [array]::IndexOf($readings,$label)
+        Assert-Island ($i -ge 0 -and $readings[$i+1].StartsWith('当前')) "Missing $label reading"
+        Write-Output "$label available=$($readings[$i+1] -ne '当前不可用')"
+    }
+    Save-TestImage 'live-system'
+    Invoke-Button '全部关闭'
+    $null = Wait-Button '全部开启'
+    Invoke-Button '返回'
+    Invoke-Button '返回'
+    Invoke-Button '通知中心'
+    $mode = Wait-Island { Get-IslandText '^(实时同步|定时同步)' } 'notification access (must be granted beforehand)'
+    Write-Output "Notification mode: $($mode.Current.Name)"
+    $null = Wait-Island { Get-IslandText '^暂无通知$' } 'empty filtered inbox'
+    Invoke-Button '收起'
+    $null = Wait-Preview
+    $key = "HKCU:\Software\Classes\AppUserModelId\$id"
+    $senderSettings = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$id"
+    Assert-Island (!(Test-Path -LiteralPath $senderSettings)) 'Test sender already exists'
+    New-Item -Path $key -ErrorAction Stop | Out-Null
+    try {
+        New-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Disland Test' | Out-Null
+        Invoke-TestToast $id 'show'
+        $null = Wait-Preview '通知中心 1'
+        $banner = Get-IslandButtons | Where-Object { $_.Current.Name -like '*收到一条新通知*' }
+        Write-Output "Unread badge: 1, banner visible: $([bool]$banner)"
+        if ($banner) { Save-TestImage 'live-banner' }
+        Invoke-Button '展开任务速览'
+        Invoke-Button '通知中心'
+        $null = Wait-Button '全部已读'
+        $testRow = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'private test notification'
+        Save-TestImage 'live-notification'
+        Invoke-Button $testRow.Current.Name
+        $null = Wait-Button '只查看这一条'
+        Assert-Island (!(Get-IslandButtons | Where-Object { $_.Current.Name -eq '从 Windows 删除' })) 'Unverified removal offered'
+        $null = Wait-Button '标为已读'
+        Invoke-Button '只查看这一条'
+        $null = Wait-Island { Get-IslandText '^Local notification check$' } 'one-off preview of test toast'
+        Invoke-Button '从 Windows 删除'
+        Invoke-Button '取消'
+        Invoke-Button '隐藏内容'
+        $null = Wait-Button '只查看这一条'
+        Assert-Island (!(Get-IslandText '^Local notification check$')) 'Temporary text survived concealment'
+        Invoke-Button '返回'
+        $null = Wait-Island { !(Get-IslandButtons | Where-Object { $_.Current.Name -eq '全部已读' }) } 'unread count cleared'
+        $null = Wait-Button '刷新通知'
+        $testRow = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'test notification still private'
+        Invoke-Button $testRow.Current.Name
+        Invoke-Button '只查看这一条'
+        $null = Wait-Island { Get-IslandText '^Local notification check$' } 'verify test toast before removal'
+        Invoke-Button '从 Windows 删除'
+        Invoke-Button '确认删除'
+        $null = Wait-Island { Get-IslandText '^已从 Windows 通知中心删除$' } 'test removal receipt'
+        Invoke-Button '返回'
+        $null = Wait-Island { Get-IslandText '^暂无通知$' } 'test toast removed by Disland'
+    } finally {
+        try { Invoke-TestToast $id 'remove' }
+        finally {
+            Remove-Item -LiteralPath $key
+            if (Test-Path -LiteralPath $senderSettings) {
+                Remove-Item -LiteralPath $senderSettings
+            }
+        }
+    }
+    $null = Wait-Island { Get-IslandText '^暂无通知$' } 'test toast removed'
+    Write-Output 'PASS: live sensors, filtered Windows notification, badge, hidden preview, read and removal'
+}
+
 $app = $null
 try {
+    if ($ScreenshotFlow) {
+        if ($Capture -or $ProductOnly -or $LiveSignals) { throw 'Run -ScreenshotFlow separately without -Capture, -LiveSignals or -ProductOnly.' }
+        Test-ScreenshotFlow
+        return
+    }
     if ($Capture) { New-Item -ItemType Directory -Path $images -Force | Out-Null }
     New-Item -ItemType Directory -Path $run | Out-Null
+    if ($LiveSignals) { Test-LiveSignals; return }
     Test-StartupMessage 'relative-profile' '绝对路径|absolute paths'
     $blocked = Join-Path $run 'blocked-path'
     New-Item -ItemType File -Path $blocked | Out-Null
@@ -531,7 +835,7 @@ try {
     # Only change a local preference. Never prompt for or read real notifications.
     Invoke-Button '6 秒'
     $null = Wait-Island {
-        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).notifications
+        $options = (Read-TestProfile).notifications
         $options.seconds -eq 6 -and !$options.enabled -and !$options.preview
     } 'notification preference, disabled and private'
     Save-TestImage 'notification-settings'
@@ -542,6 +846,19 @@ try {
     Invoke-Button '灵动岛设置'
     $null = Wait-Button '返回'
     Save-TestImage 'settings'
+    Invoke-Button '截图与贴图'
+    $null = Wait-Button '区域或窗口'
+    $null = Wait-Button '当前屏幕'
+    Invoke-Button '5 秒'
+    $null = Wait-Island {
+        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).capture
+        $options.delay -eq 5 -and $options.excludeHistory -and !$options.shortcut -and $options.showButton
+    } 'capture preferences without collecting any desktop pixels'
+    Save-TestImage 'capture-settings'
+    Invoke-Button '无延时'
+    Invoke-Button '返回'
+    $null = Wait-Button '跟随系统'
+    $null = Wait-Button '截图与贴图'
     Invoke-Button '通知设置'
     $null = Wait-Button '6 秒'
     Invoke-Button '返回'
@@ -550,12 +867,12 @@ try {
     # changes, recording, notification consent or device operations.
     Invoke-Button '全部开启'
     $null = Wait-Island {
-        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).system
+        $options = (Read-TestProfile).system
         $options.volume -and $options.microphone -and $options.usb -and $options.network
     } 'system preference persistence'
     Invoke-Button '全部关闭'
     $null = Wait-Island {
-        $options = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+        $options = Read-TestProfile
         $options.system.followQuiet -and !$options.system.volume -and !$options.system.usb -and
             !$options.system.network -and !$options.system.bluetooth -and !$options.notifications.enabled
     } 'release system subscriptions'
@@ -648,19 +965,19 @@ try {
     Invoke-Button '标为未读'
     $null = Wait-Button '标为已读'
     Invoke-Button '收起'
-    $null = Wait-Preview '未读，已完成，优化搜索体验'
+    $null = Wait-Preview '保留未读，已完成，优化搜索体验'
     Stop-TestIsland
 
     $app = Start-TestIsland
     $window = Wait-Island { Get-TestWindow } 'restart'
-    $null = Wait-Preview '未读，已完成，优化搜索体验'
+    $null = Wait-Preview '保留未读，已完成，优化搜索体验'
     Invoke-Button '展开任务速览'
     $null = Wait-Button '收起'
     Invoke-Button '更多'
     $null = Wait-Button '在 Codex 打开，已读，已完成，修复登录超时'
     $null = Wait-Button '未读 2'
     $null = Wait-Button '进行中 2'
-    Invoke-Button '查看详情，未读，已完成，优化搜索体验'
+    Invoke-Button '查看详情，保留未读，已完成，优化搜索体验'
     $null = Wait-Button '标为已读'
     Save-TestImage 'kept'
     Invoke-Button '收起'
@@ -703,7 +1020,7 @@ try {
     $null = Wait-Button '标为未读'
     Invoke-Button '返回'
     $null = Wait-Button '未读 2'
-    Invoke-Button '查看详情，未读，历史轮次，已完成，优化搜索体验'
+    Invoke-Button '查看详情，保留未读，历史轮次，已完成，优化搜索体验'
     $null = Wait-Button '标为已读'
     Invoke-Button '标为已读'
     $null = Wait-Button '未读 1'
@@ -717,7 +1034,9 @@ try {
     $savedProfile = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
     Assert-Island ($savedProfile.system.volume -eq $false -and $savedProfile.system.microphone -eq $false -and $savedProfile.system.followQuiet) 'Unrelated settings changed'
     Assert-Island ($savedProfile.notifications.seconds -eq 6 -and !$savedProfile.notifications.enabled) 'Notification preferences changed'
-    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, notification and system settings, filters, resume, greeting, automatic/manual read, invalid link, restart, profile retention and exit'
+    Assert-Island ($savedProfile.capture.delay -eq 0 -and $savedProfile.capture.excludeHistory -and
+        $savedProfile.capture.showButton -and !$savedProfile.capture.shortcut) 'Capture preferences changed'
+    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, notification, capture and system settings, filters, resume, greeting, automatic/manual read, invalid link, restart, profile retention and exit'
 } finally {
     Stop-TestIsland
     # Remove only the per-run child of this checkout's build directory.

@@ -1,14 +1,17 @@
 //! Read-only sensors. No active Bluetooth discovery, location request, SSID,
 //! hardware serial number, microphone samples or user notification access.
-use crate::system::{Devices, Network, Power};
+use crate::system::{BluetoothRadio, Devices, Network, Power};
 use std::{
     hash::{BuildHasher, RandomState},
     ptr::{null, null_mut},
+    time::{Duration, Instant},
 };
 use windows::{
+    Devices::Radios::{Radio, RadioKind, RadioState},
     Networking::Connectivity::{NetworkConnectivityLevel as Level, NetworkInformation},
     Win32::Foundation::E_POINTER,
 };
+use windows_future::AsyncStatus;
 use windows_sys::Win32::{
     Devices::{Bluetooth::*, DeviceAndDriverInstallation::*, Usb::GUID_DEVINTERFACE_USB_DEVICE},
     Foundation::{CloseHandle, ERROR_NO_MORE_ITEMS, GetLastError},
@@ -98,6 +101,37 @@ pub(super) fn usb() -> Option<Devices> {
         SetupDiDestroyDeviceInfoList(list);
         complete.then_some(devices)
     }
+}
+
+// A powered-off adapter disappears from BluetoothFindFirstRadio. Only query
+// its power state when classic enumeration fails. Don't request control of it.
+pub(super) fn bluetooth_radio() -> Option<BluetoothRadio> {
+    let op = Radio::GetRadiosAsync().ok()?;
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while op.Status().ok()? == AsyncStatus::Started {
+        if Instant::now() >= deadline {
+            let _ = op.Cancel();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let radios = op.GetResults().ok()?;
+    let mut state = None;
+    for index in 0..radios.Size().ok()? {
+        let radio = radios.GetAt(index).ok()?;
+        if radio.Kind().ok()? != RadioKind::Bluetooth {
+            continue;
+        }
+        match radio.State().ok()? {
+            RadioState::On => return Some(BluetoothRadio::On),
+            RadioState::Off => state = Some(BluetoothRadio::Off),
+            RadioState::Disabled => {
+                state.get_or_insert(BluetoothRadio::Disabled);
+            }
+            _ => return None,
+        }
+    }
+    state
 }
 
 fn audio_class(class: u32) -> bool {

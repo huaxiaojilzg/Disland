@@ -75,6 +75,9 @@ pub enum Kind {
 pub struct DisplayTask {
     pub id: String,
     pub title: String,
+    // Native link verification only. Never expose title matches to the page.
+    #[serde(skip)]
+    pub unique_index_title: bool,
     pub kind: Kind,
     pub kept_unread: bool,
     pub previous: bool,
@@ -110,6 +113,8 @@ pub struct Board {
     pub notifications: crate::notifications::Preferences,
     #[serde(skip)]
     pub system: crate::system::Preferences,
+    #[serde(skip)]
+    pub capture: crate::capture::Preferences,
     pub health: Health,
     pub last_sync: Option<u64>,
     pub report: Report,
@@ -164,6 +169,7 @@ impl Board {
                     snoozed: kind == Kind::Pending && hidden.get(&id) == Some(&task.last_event),
                     id,
                     title: task.title.clone(),
+                    unique_index_title: false,
                     kind,
                     kept_unread,
                     previous,
@@ -211,6 +217,7 @@ impl Board {
             mute_greeting: settings.mute_greeting,
             notifications: settings.notifications.clone(),
             system: settings.system,
+            capture: settings.capture,
             ..Self::default()
         }
     }

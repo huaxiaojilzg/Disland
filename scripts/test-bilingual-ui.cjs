@@ -74,6 +74,11 @@ async function verify(browser, locale) {
   await checkView('detail','detail',720,116);
   await demoAction('settings');
   await checkView('settings','settings',832,114);
+  await island.locator('[data-action=captureSettings]').click();
+  await checkView('captureSettings','capture',832,114);
+  assert.equal(await island.locator('[data-capture=region]').innerText(),en?'Region or window':'区域或窗口');
+  await island.locator('[data-action=back]').click();
+  await frame.locator('#island[data-view=settings] [data-action=captureSettings]:focus').waitFor();
   await island.locator('[data-action=system]').click();
   await island.locator('[data-system=all]').click();
   await island.locator('[data-system=network][aria-checked=true]').waitFor();
@@ -113,8 +118,9 @@ async function verify(browser, locale) {
   // Use the same asynchronous message path as a user switching languages.
   await demoAction('list');
   await island.locator('[data-filter=unread]').click();
-  const titles = () => island.locator('[data-open] .clip').allTextContents();
+  const titles = () => island.locator('.entry [data-task] .clip').allTextContents();
   const before = await titles();
+  assert.ok(before.length && before.every(Boolean),'Unread tasks must have visible titles');
   await island.locator('[data-action=settings]').click();
   const other = en?'zh-CN':'en';
   const option = island.locator(`[data-language="${other}"]`);
@@ -157,7 +163,9 @@ async function verify(browser, locale) {
   assert.equal(warnings.retry,en?'Retry':'重试');
   assert.equal(warnings.title,en?'Untitled task':'未命名任务');
   assert.equal(warnings.summary,en?'Failed · under 1s':'失败 · 用时 不到 1 秒');
-  assert.ok(warnings.message.includes(en?'Last sync':'上次同步'));
+  assert.ok(warnings.message.includes(en?'Tasks from the last sync':'上次同步的任务'));
+  assert.match(warnings.message,/\d{1,2}:\d{2}/,'Last sync time is visible');
+  assert.doesNotMatch(warnings.message,/CODEX_HOME|sessions/);
   assert.ok(warnings.link.includes(en?'Invalid conversation ID':'会话编号不可用'));
   const overflow = await island.evaluate(el => {
     const failures = [];
@@ -168,7 +176,7 @@ async function verify(browser, locale) {
         const tasks = initial.tasks.slice(0,n);
         const sample = {...initial,tasks,shortlist:tasks.map(t => t.id)};
         window.disland.receive(sample);
-        for (const view of ['compact','overview','list','settings']) {
+        for (const view of ['compact','overview','list','settings','captureSettings']) {
           window.disland.rootView(view);
           if (el.scrollWidth > el.clientWidth+1) failures.push({width,n,view});
         }

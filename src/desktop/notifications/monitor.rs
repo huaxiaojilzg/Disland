@@ -1,4 +1,6 @@
-use super::{Access, Apartment, Event, Inbox, Listener, Preferences, Publish, Sample, Status};
+use super::{
+    Access, Apartment, Event, Inbox, Inspection, Listener, Preferences, Publish, Sample, Status,
+};
 use crate::notifications::{Item, Source};
 use std::{
     collections::BTreeMap,
@@ -27,7 +29,8 @@ use windows_future::AsyncStatus;
 enum Message {
     Refresh(bool),
     Configure(u64, Preferences),
-    Dismiss(u32, String),
+    Inspect(u32, String, u32),
+    Dismiss(u32, String, String, String),
     Stop,
 }
 
@@ -90,8 +93,12 @@ impl Monitor {
         let _ = self.sender.send(Message::Configure(rev, prefs));
     }
 
-    pub fn dismiss(&self, id: u32, key: String) {
-        let _ = self.sender.send(Message::Dismiss(id, key));
+    pub fn inspect(&self, id: u32, key: String, request: u32) {
+        let _ = self.sender.send(Message::Inspect(id, key, request));
+    }
+
+    pub fn dismiss(&self, id: u32, key: String, title: String, body: String) {
+        let _ = self.sender.send(Message::Dismiss(id, key, title, body));
     }
 
     pub fn refresh(&self, baseline: bool) {
@@ -162,10 +169,24 @@ impl Session<'_> {
                                     baseline = true;
                                     previous = None;
                                 }
-                                Message::Dismiss(id, key) => {
-                                    if !self.dismiss(id, &key) {
-                                        (self.publish)(Event::DismissFailed(self.rev));
-                                    }
+                                Message::Inspect(id, key, request) => {
+                                    let (title, body) =
+                                        self.verified_text(id, &key).unwrap_or_default();
+                                    (self.publish)(Event::Inspected(
+                                        self.rev,
+                                        Inspection {
+                                            key,
+                                            request,
+                                            title,
+                                            body,
+                                        },
+                                    ));
+                                }
+                                Message::Dismiss(id, key, title, body) => {
+                                    let success = self.verified_text(id, &key)
+                                        == Some((title, body))
+                                        && self.listener.RemoveNotification(id).is_ok();
+                                    (self.publish)(Event::Dismissed(self.rev, key, success));
                                 }
                             }
                         }
@@ -210,20 +231,18 @@ impl Session<'_> {
         }
     }
 
-    fn dismiss(&self, id: u32, expected: &str) -> bool {
-        // Never pass a WebView-supplied integer to the Windows delete API.
-        if !self.authorized() {
-            return false;
+    fn verified_text(&self, id: u32, expected: &str) -> Option<(String, String)> {
+        // The id comes from the native inbox. Windows may already have reused it.
+        if self.stop.load(Ordering::Acquire) || !self.authorized() {
+            return None;
         }
-        let Ok(item) = self.listener.GetNotification(id) else {
-            return false;
-        };
-        let Ok(origin) = origin(&item) else {
-            return false;
-        };
-        self.prefs.accepts(&origin.app)
-            && origin.key == expected
-            && self.listener.RemoveNotification(id).is_ok()
+        let item = self.listener.GetNotification(id).ok()?;
+        let origin = origin(&item).ok()?;
+        if !self.prefs.accepts(&origin.app) || origin.key != expected {
+            return None;
+        }
+        let content = text(&item).ok()?;
+        (!self.stop.load(Ordering::Acquire) && self.authorized()).then_some(content)
     }
 
     fn snapshot(&mut self, baseline: bool) -> Result<Sample> {
@@ -274,6 +293,7 @@ impl Session<'_> {
                 at: origin.at,
                 title,
                 body,
+                version: 0,
                 unread: false,
             });
         }

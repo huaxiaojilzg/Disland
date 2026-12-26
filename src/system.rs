@@ -105,6 +105,14 @@ pub enum Network {
 
 pub type Devices = BTreeSet<u64>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BluetoothRadio {
+    Off,
+    Disabled,
+    On,
+}
+
 // Native keys only distinguish swaps and composite devices within this process.
 // Never pass the keys, device names or addresses to the browser.
 fn device_count<S: Serializer>(devices: &Option<Devices>, output: S) -> Result<S::Ok, S::Error> {
@@ -119,6 +127,9 @@ pub struct Snapshot {
     pub network: Option<Network>,
     #[serde(serialize_with = "device_count")]
     pub bluetooth: Option<Devices>,
+    // Only used when classic audio enumeration cannot produce a device count.
+    #[serde(rename = "bluetoothRadio", skip_serializing_if = "Option::is_none")]
+    pub bluetooth_radio: Option<BluetoothRadio>,
     #[serde(serialize_with = "device_count")]
     pub usb: Option<Devices>,
     pub quiet: Option<bool>,
@@ -236,6 +247,7 @@ mod tests {
             network: Some(Network::Wifi),
             usb: Some(Devices::from([987654321])),
             bluetooth: Some(Devices::new()),
+            bluetooth_radio: None,
             quiet: Some(false),
         }
     }
@@ -298,6 +310,22 @@ mod tests {
         assert_eq!(step(16, Some(false)), [Setting::Battery]);
         assert!(step(16, None).is_empty());
         assert!(step(17, Some(false)).is_empty());
+    }
+
+    #[test]
+    fn radio_off_is_not_an_audio_disconnect_or_a_reconnection() {
+        let mut tracker = Tracker::default();
+        let mut on = snapshot(64);
+        on.bluetooth = Some(Devices::from([1024]));
+        let mut off = on.clone();
+        off.bluetooth = None;
+        off.bluetooth_radio = Some(BluetoothRadio::Off);
+        let json = serde_json::to_value(&off).unwrap();
+        assert_eq!(json["bluetoothRadio"], "off");
+        assert!(json["bluetooth"].is_null());
+        for value in [on.clone(), off, on] {
+            assert!(tracker.observe(value, all()).is_empty());
+        }
     }
 
     #[test]

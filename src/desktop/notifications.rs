@@ -5,7 +5,7 @@ mod monitor;
 use crate::notifications::{Inbox, Preferences};
 use monitor::Monitor;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use windows::{
     UI::Notifications::Management::{
         UserNotificationListener as Listener, UserNotificationListenerAccessStatus as Access,
@@ -70,24 +70,59 @@ impl Status {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Action {
     Enable {},
+    CancelRequest {},
     Disable {},
-    Preview { on: bool },
-    Quiet { on: bool },
-    Merge { on: bool },
-    Duration { seconds: u8 },
-    Whitelist { on: bool },
-    App { key: String, on: bool },
+    Preview {
+        on: bool,
+    },
+    Quiet {
+        on: bool,
+    },
+    Merge {
+        on: bool,
+    },
+    Duration {
+        seconds: u8,
+    },
+    Whitelist {
+        on: bool,
+    },
+    App {
+        key: String,
+        on: bool,
+    },
     ResetApps {},
-    Read { key: String },
+    Read {
+        key: String,
+    },
     ReadAll {},
-    Dismiss { key: String },
+    Inspect {
+        key: String,
+        request: u32,
+    },
+    Conceal {},
+    Dismiss {
+        key: String,
+        version: u64,
+        request: Option<u32>,
+    },
     Retry {},
 }
 
 pub(super) enum Event {
     Access(u64, Status),
     Sample(u64, Result<Sample, Status>),
-    DismissFailed(u64),
+    Inspected(u64, Inspection),
+    Dismissed(u64, String, bool),
+}
+
+// A single explicit request, separate from the inbox and its regular snapshots.
+#[derive(Serialize)]
+pub(super) struct Inspection {
+    key: String,
+    request: u32,
+    title: String,
+    body: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,7 +143,10 @@ pub(super) struct Center {
     packaged: bool,
     inbox: Inbox,
     quiet: Option<bool>,
-    dismiss_failed: bool,
+    dismiss_failed: BTreeSet<String>,
+    dismissing: BTreeSet<String>,
+    #[serde(skip)]
+    inspection: Option<Inspection>,
     #[serde(skip)]
     revision: u64,
     #[serde(skip)]
@@ -127,7 +165,9 @@ impl Center {
             packaged: packaged(),
             inbox: Inbox::default(),
             quiet: None,
-            dismiss_failed: false,
+            dismiss_failed: BTreeSet::new(),
+            dismissing: BTreeSet::new(),
+            inspection: None,
             revision: 0,
             session_start: 0,
             monitor: None,
@@ -163,7 +203,70 @@ impl Center {
         self.status = status;
         self.inbox = Inbox::default();
         self.quiet = None;
-        self.dismiss_failed = false;
+        self.retain_active();
+    }
+
+    fn retain_active(&mut self) {
+        let active = |key: &String| self.inbox.items.iter().any(|item| item.key == *key);
+        self.dismiss_failed.retain(active);
+        self.dismissing.retain(active);
+        if self
+            .inspection
+            .as_ref()
+            .is_some_and(|one| !active(&one.key))
+        {
+            self.inspection = None;
+        }
+    }
+
+    pub fn conceal(&mut self) {
+        self.inspection = None;
+    }
+
+    fn inspect(&mut self, key: String, request: u32) {
+        self.conceal();
+        if self.prefs.preview || !self.prefs.enabled {
+            return;
+        }
+        if let Some(item) = self.inbox.items.iter().find(|it| it.key == key) {
+            self.inspection = Some(Inspection {
+                key: key.clone(),
+                request,
+                title: String::new(),
+                body: String::new(),
+            });
+            if let Some(monitor) = &self.monitor {
+                monitor.inspect(item.id, key, request);
+            }
+        }
+    }
+
+    // The worker rechecks both identity and these visible fields at removal.
+    fn reviewed(
+        &self,
+        key: &str,
+        version: u64,
+        request: Option<u32>,
+    ) -> Option<(u32, String, String)> {
+        let item = self
+            .inbox
+            .items
+            .iter()
+            .find(|it| it.key == key && it.version == version)?;
+        let (title, body) = if self.prefs.preview && request.is_none() {
+            (&item.title, &item.body)
+        } else {
+            let one = self
+                .inspection
+                .as_ref()
+                .filter(|one| one.key == key && Some(one.request) == request)?;
+            (&one.title, &one.body)
+        };
+        (!title.is_empty() || !body.is_empty()).then(|| (item.id, title.clone(), body.clone()))
+    }
+
+    pub fn inspection(&self) -> Option<&Inspection> {
+        self.inspection.as_ref()
     }
 
     fn request(&mut self) {
@@ -189,6 +292,9 @@ impl Center {
             Action::Enable {} if !self.prefs.enabled && self.status != Status::Requesting => {
                 self.request()
             }
+            Action::CancelRequest {} if self.status == Status::Requesting => {
+                self.stop(Status::Cancelled)
+            }
             Action::Disable {} => self.stop(Status::Off),
             Action::Preview { on } => self.prefs.preview = on,
             Action::Quiet { on } => self.prefs.follow_quiet = on,
@@ -205,24 +311,34 @@ impl Center {
                 self.prefs.allowed.clear();
                 self.prefs.whitelist = false;
             }
-            Action::Read { key } => {
-                self.dismiss_failed = false;
-                self.inbox.read(Some(&key));
-            }
+            Action::Read { key } => self.inbox.read(Some(&key)),
             Action::ReadAll {} => self.inbox.read(None),
-            Action::Dismiss { key } => {
-                self.dismiss_failed = false;
-                if let Some(item) = self.inbox.items.iter().find(|it| it.key == key)
-                    && let Some(monitor) = &self.monitor
-                {
-                    monitor.dismiss(item.id, key);
+            Action::Inspect { key, request } => self.inspect(key, request),
+            Action::Conceal {} => self.conceal(),
+            Action::Dismiss {
+                key,
+                version,
+                request,
+            } if !self.dismissing.contains(&key) => {
+                match (self.reviewed(&key, version, request), &self.monitor) {
+                    (Some((id, title, body)), Some(monitor)) => {
+                        self.dismiss_failed.remove(&key);
+                        self.dismissing.insert(key.clone());
+                        monitor.dismiss(id, key, title, body);
+                    }
+                    _ if self.inbox.items.iter().any(|item| item.key == key) => {
+                        self.dismiss_failed.insert(key);
+                    }
+                    _ => {}
                 }
             }
             Action::Retry {} if self.prefs.enabled => self.refresh(false),
             _ => {}
         }
         if old != self.prefs && self.prefs.enabled {
+            self.conceal();
             self.inbox.filter(&self.prefs);
+            self.retain_active();
             self.revision += 1;
             if let Some(monitor) = &self.monitor {
                 monitor.configure(self.revision, self.prefs.clone());
@@ -275,9 +391,27 @@ impl Center {
                     self.stop(status);
                 }
             }
-            Event::DismissFailed(rev) if rev == self.revision => self.dismiss_failed = true,
+            Event::Inspected(rev, one)
+                if rev == self.revision
+                    && self.inspection.as_ref().is_some_and(|pending| {
+                        one.key == pending.key && one.request == pending.request
+                    }) =>
+            {
+                self.inspection = Some(one);
+            }
+            Event::Dismissed(rev, key, success)
+                if (self.session_start..=self.revision).contains(&rev)
+                    && self.dismissing.remove(&key) =>
+            {
+                if success {
+                    self.inbox.items.retain(|item| item.key != key);
+                } else {
+                    self.dismiss_failed.insert(key);
+                }
+            }
             _ => return None,
         }
+        self.retain_active();
         Some(arrivals)
     }
 
@@ -333,6 +467,7 @@ mod tests {
             at: id as i64,
             title: "synthetic".into(),
             body: "sensitive".into(),
+            version: 0,
             unread: false,
         });
         Event::Sample(
@@ -383,6 +518,128 @@ mod tests {
         assert!(!service.prefs.enabled && service.inbox.sources.is_empty());
         assert!(service.event(sample(1, 3, true)).is_none());
         assert_eq!(service.status, Status::Denied);
+    }
+
+    #[test]
+    fn inspecting_one_row_is_transient_and_does_not_mark_it_read() {
+        let mut service = center();
+        service.event(sample(0, 1, true));
+        service.event(sample(0, 2, true));
+        let inspect = |request| Action::Inspect {
+            key: "2".into(),
+            request,
+        };
+        let reply = |key: &str, request| {
+            Event::Inspected(
+                0,
+                Inspection {
+                    key: key.into(),
+                    request,
+                    title: "one title".into(),
+                    body: "one body".into(),
+                },
+            )
+        };
+        service.action(inspect(1));
+        let version = service.inbox.items[0].version;
+        assert!(service.reviewed("2", version, Some(1)).is_none());
+        service.action(Action::Conceal {});
+        service.action(inspect(2));
+        assert!(service.event(reply("2", 1)).is_none());
+        assert!(service.event(reply("1", 2)).is_none());
+        service.event(reply("2", 2)).unwrap();
+        assert!(service.inbox.items[0].unread);
+        assert!(service.inbox.items[0].title.is_empty());
+        assert!(
+            !serde_json::to_string(&service)
+                .unwrap()
+                .contains("one body")
+        );
+        assert!(service.reviewed("2", version, None).is_none());
+        assert!(service.reviewed("2", version, Some(1)).is_none());
+        assert_eq!(service.reviewed("2", version, Some(2)).unwrap().0, 2);
+        service.action(Action::Read { key: "2".into() });
+        assert!(!service.inbox.items[0].unread);
+        service.event(sample(0, 3, true));
+        assert!(service.inspection().is_none());
+        assert!(service.event(reply("2", 2)).is_none());
+        service.action(inspect(3));
+        assert!(service.inspection().is_none());
+    }
+
+    #[test]
+    fn preview_and_access_changes_revoke_pending_inspections() {
+        let mut service = center();
+        service.event(sample(0, 8, true));
+        let inspect = || Action::Inspect {
+            key: "8".into(),
+            request: 7,
+        };
+        service.action(inspect());
+        service.action(Action::Preview { on: true });
+        assert!(service.inspection().is_none());
+        let old = service.inbox.items[0].version;
+        assert!(service.reviewed("8", old, None).is_none());
+        service.event(sample(1, 8, true));
+        let version = service.inbox.items[0].version;
+        assert!(service.reviewed("8", old, None).is_none());
+        assert_eq!(service.reviewed("8", version, None).unwrap().1, "synthetic");
+        service.action(Action::Preview { on: false });
+        service.action(inspect());
+        service.event(Event::Sample(2, Err(Status::Denied)));
+        assert!(service.inspection().is_none());
+        assert!(service.reviewed("8", version, Some(7)).is_none());
+    }
+
+    #[test]
+    fn delayed_dismissal_results_belong_to_the_requested_items() {
+        let mut service = center();
+        let Event::Sample(_, Ok(mut two)) = sample(0, 1, true) else {
+            unreachable!()
+        };
+        let Event::Sample(_, Ok(other)) = sample(0, 2, true) else {
+            unreachable!()
+        };
+        two.inbox.items.extend(other.inbox.items);
+        service.event(Event::Sample(0, Ok(two)));
+        service.dismissing.extend(["1".to_owned(), "2".to_owned()]);
+        service.action(Action::Merge { on: false });
+        service
+            .event(Event::Dismissed(0, "1".into(), false))
+            .unwrap();
+        service.action(Action::Read { key: "2".into() });
+        assert!(service.dismiss_failed.contains("1"));
+        assert!(!service.dismiss_failed.contains("2"));
+        assert!(
+            service
+                .event(Event::Dismissed(0, "1".into(), true))
+                .is_none()
+        );
+        service
+            .event(Event::Dismissed(1, "2".into(), true))
+            .unwrap();
+        assert!(service.dismissing.is_empty());
+        assert_eq!(service.inbox.items.len(), 1);
+        assert_eq!(service.inbox.items[0].key, "1");
+        service.event(sample(1, 3, true));
+        assert!(service.dismiss_failed.is_empty());
+    }
+
+    #[test]
+    fn cancelling_an_access_request_ignores_late_consent_without_changing_preview() {
+        let mut service = center();
+        service.prefs.enabled = false;
+        service.prefs.preview = true;
+        service.status = Status::Requesting;
+        service.action(Action::Enable {});
+        service.action(Action::CancelRequest {});
+        assert_eq!(service.status, Status::Cancelled);
+        assert!(
+            service
+                .event(Event::Access(0, Status::Connecting))
+                .is_none()
+        );
+        assert!(!service.prefs.enabled && service.prefs.preview);
     }
 
     #[test]

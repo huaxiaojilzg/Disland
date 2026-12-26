@@ -9,7 +9,7 @@ const {chromium} = require('../target/ui-tools/node_modules/playwright-core');
 const repo = path.resolve(__dirname,'..');
 const ui = f => fs.readFileSync(path.join(repo,'ui',f),'utf8');
 let html = ui('index.html').replace('__VERSION__',fs.readFileSync(path.join(repo,'Cargo.toml'),'utf8').match(/^version = "(.*?)"/m)[1]);
-for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','system.js','island.js']) {
+for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','system.js','capture.js','island.js']) {
   html = html.replace('/* '+file+' */',() => ui(file));
 }
 const out = path.join(repo,'target','ui-smoke');
@@ -62,10 +62,13 @@ async function run() {
       };
       const shot = async name => {
         await page.evaluate(()=>document.fonts.ready);
-        const overflows = await page.evaluate(()=>[...document.querySelectorAll('#island,#content,.cards,.entry,.filters,.bar,.detail,.actions,.compact,.support,.options,.slot,.privacy-line')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[e.className||e.id,e.scrollWidth,e.clientWidth]));
+        const overflows = await page.evaluate(()=>[...document.querySelectorAll('#island,#content,.cards,.entry,.filters,.bar,.detail,.actions,.compact,.support,.options,.slot,.privacy-line,.task-alerts,.counts,.entry-meta,[data-task],[data-open],.capture-scroll,.capture-row,.capture-actions')].filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[e.className||e.id,e.scrollWidth,e.clientWidth]));
         if (name.startsWith('overview')) {
           assert.ok(await page.locator('.bar').evaluate(el=>{
-            const buttons=[...el.querySelectorAll('button')];
+            // The optional capture button is display:none below 40 px of free space.
+            const snap=el.querySelector('.snap');
+            if (snap && Boolean(snap.getClientRects().length)!==(snap.parentElement.getBoundingClientRect().width>=40)) return false;
+            const buttons=[...el.querySelectorAll(':scope > button, .capture-slot > button')].filter(b=>b.getClientRects().length);
             const top=buttons[0]?.getBoundingClientRect().top;
             return buttons.every(b=>Math.abs(b.getBoundingClientRect().top-top)<2);
           }),locale+' '+name+' header actions split across rows');
@@ -92,6 +95,13 @@ async function run() {
       assert.match(await body(),en?/Completed · Unread/:/已完成 · 未读/);
       await click('simulate');
       assert.match(await body(),en?/Completed · Read/:/已完成 · 已读/);
+      assert.equal(await page.locator('.detail h2').innerText(),en?'Draft the weekly report':'整理周报');
+      assert.match(await page.locator('.detail p').innerText(),en?/1 min 4 sec/:/1 分 4 秒/);
+      await shot('sample-detail');
+      await page.keyboard.press('Escape');
+      assert.match(await body(),en?/Completed · Read/:/已完成 · 已读/);
+      await click('simulate');
+      assert.match(await body(),en?/Running/:/进行中/);
       for(const action of ['mark','viewed','open','recover']) assert.equal(await message(action),undefined);
       // While the worker is still leaving the demo, incoming system samples
       // must not show a live banner or assume the real settings DOM exists.
@@ -120,11 +130,63 @@ async function run() {
       await push(data);
       await masked();
       await shot('counts');
+      const list = kind => page.locator('[data-list="'+kind+'"]').click();
+      const visibleIds = () => page.locator('.entry [data-task]').evaluateAll(rows=>rows.map(r=>r.dataset.task));
+      for (const [filter,indices] of Object.entries({failed:[0],interrupted:[2],unread:[0,2],running:[1],pending:[5,6]})) {
+        await list(filter);
+        await masked();
+        assert.deepEqual(await visibleIds(),indices.map(i=>data.tasks[i].id));
+        assert.equal(await page.locator('[data-open]').count(),0);
+        if (filter==='failed' || filter==='interrupted') {
+          assert.equal(await page.locator('[data-filter=unread]').getAttribute('aria-pressed'),'true');
+          assert.match(await page.locator('[data-action=clearFilter]').innerText(),en?/All unread/:/全部未读/);
+          await click('clearFilter');
+          assert.deepEqual(await visibleIds(),[data.tasks[0].id,data.tasks[2].id]);
+        }
+        await click('back');
+        assert.equal(await page.evaluate(()=>document.activeElement.dataset.list),filter);
+      }
+      await list('unread');
+      const firstLabel = await page.locator('.entry .clip').first().innerText();
+      await page.locator('.entry .clip').first().click();
+      assert.equal((await message('viewed')).id,data.tasks[0].id);
+      // The scanner reorders the row after auto-read, drops it and can later
+      // return the same turn. None of these may reassign an anonymous number.
+      const afterRead = structuredClone(data);
+      const read = afterRead.tasks.shift();
+      read.kind = 'read';
+      afterRead.tasks.push(read);
+      afterRead.shortlist = afterRead.tasks.slice(0,2).map(t=>t.id);
+      await push(afterRead);
+      assert.equal(await page.locator('h2').innerText(),firstLabel);
+      await masked();
+      await click('back');
+      assert.deepEqual(await visibleIds(),[data.tasks[2].id]);
+      assert.notEqual(await page.locator('.entry .clip').innerText(),firstLabel);
+      await push({...afterRead,tasks:afterRead.tasks.slice(0,-1)});
+      await push(afterRead);
+      await page.locator('[data-filter=all]').click();
+      assert.equal(await page.locator('.entry .clip').last().innerText(),firstLabel);
+      await click('back');
+      await push(data);
       await click('reveal');
       assert.equal((await message('reveal')).active,true);
       await push(data,true);
       assert.match(await body(),new RegExp(secret));
       assert.equal(await page.locator('#island img').count(),0);
+      // Starting a capture ends any temporary title grant. An older native
+      // response must not restore it, even after closing the overlay.
+      await page.evaluate(()=>window.disland.capture({...captureState,active:true}));
+      assert.equal((await message('reveal')).active,false);
+      await masked();
+      await push(data,true);
+      await masked();
+      await page.evaluate(()=>window.disland.capture({...captureState,active:false}));
+      await push(data,true);
+      await masked();
+      await click('reveal');
+      await push(data,true);
+      assert.match(await body(),new RegExp(secret));
       await click('more');
       await masked();
       await push(data,true); // a delayed temporary grant must be discarded
@@ -142,6 +204,28 @@ async function run() {
       await push(data,true);
       await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
       await masked();
+      const viewedCount = () => page.evaluate(()=>window.messages.filter(m=>m.type==='viewed').length);
+      const reads = await viewedCount();
+      for (const origin of ['overview','list']) {
+        await view(origin);
+        await click('reveal');
+        await push(data,true);
+        await page.locator('[data-open]').first().click();
+        await page.evaluate(()=>window.disland.opened('unconfirmed'));
+        await masked();
+        assert.match(await body(),en?/Reveal titles.*Try again/:/临时查看标题.*重试打开/);
+        assert.equal(await page.locator('[data-open]').count(),0);
+        assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'reveal');
+        await shot('private-retry');
+        await click('reveal');
+        await push(data,true);
+        assert.equal(await page.locator('[data-open]').count(),1);
+        await page.locator('[data-open]').click();
+        assert.equal((await message('open')).id,data.tasks[0].id);
+        await page.evaluate(()=>window.disland.opened('failed'));
+        await masked();
+        assert.equal(await viewedCount(),reads);
+      }
       await view('compact');
       await push({...data,showTitles:true});
       await page.evaluate(()=>{drag={id:999,compact:true};});
@@ -170,6 +254,31 @@ async function run() {
       await shot('pending');
       await click('snooze');
       assert.equal((await message('snooze')).hidden,true);
+      const mixed = sample();
+      mixed.tasks[6].snoozed = true;
+      await push(mixed);
+      await view('overview');
+      await list('hidden');
+      assert.deepEqual(await visibleIds(),[mixed.tasks[6].id]);
+      assert.match(await page.locator('[data-action=clearFilter]').innerText(),en?/All pending/:/全部待确认/);
+      await click('back');
+      const onlyHidden = {...mixed,tasks:[mixed.tasks[6]],shortlist:[]};
+      await push(onlyHidden);
+      assert.equal(await page.locator('[data-action=demo],[data-action=diagnose],[data-action=refresh]').count(),0);
+      await shot('hidden');
+      await list('hidden');
+      assert.equal(await page.locator('[data-filter=pending]').getAttribute('aria-pressed'),'true');
+      await page.locator('.entry .status').click();
+      await click('snooze');
+      assert.deepEqual(await message('snooze'),{type:'snooze',id:mixed.tasks[6].id,hidden:false});
+      const restored = {...mixed.tasks[6],snoozed:false};
+      const resumed = {...onlyHidden,tasks:[restored],shortlist:[restored.id]};
+      await push(resumed);
+      await click('back');
+      assert.deepEqual(await visibleIds(),[]);
+      await click('back');
+      assert.equal(await page.locator('.cards [data-task]').count(),1);
+      await push(sample());
       await view('settings');
       await shot('settings');
       assert.ok(await page.locator('#island').evaluate(el=>el.scrollHeight<=el.clientHeight+1),'Settings must fit at full height');
@@ -195,6 +304,21 @@ async function run() {
       await click('diagnose');
       await shot('diagnostics');
       assert.match(await body(),en?/Free up disk space/:/磁盘空间不足/);
+      await click('demo');
+      await push({...data,demo:true,tasks:[],shortlist:[]});
+      await click('simulate');
+      await click('simulate');
+      await click('exitDemo');
+      assert.deepEqual(await message('demo'),{type:'demo',active:false});
+      await push(data);
+      assert.equal(await page.locator('#island').getAttribute('data-view'),'diagnose');
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'demo');
+      await click('demo');
+      await push({...data,demo:true,tasks:[],shortlist:[]});
+      await page.keyboard.press('Escape');
+      await push(data);
+      assert.equal(await page.locator('#island').getAttribute('data-view'),'diagnose');
+      await masked();
       await click('preview');
       const text = await page.locator('textarea').inputValue();
       assert.match(text,en?/Disk full/:/空间不足/);
@@ -278,24 +402,87 @@ async function run() {
       assert.deepEqual(await message('viewed'),{type:'viewed',id:baseline.tasks[0].id,at:baseline.tasks[0].at});
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#island').getAttribute('data-view'),'overview');
+      const kept = structuredClone(baseline);
+      kept.tasks[0].keptUnread = true;
+      const beforeKept = await viewedCount();
+      await push(kept);
+      for (const origin of ['overview','list']) {
+        await view(origin);
+        const task = page.locator('[data-task]').first();
+        assert.match(await task.innerText(),en?/Failed · Kept unread/:/失败 · 保留未读/);
+        assert.match(await task.getAttribute('aria-label'),en?/Kept unread/:/保留未读/);
+        const launch = page.locator('[data-open]').first();
+        assert.match(await launch.innerText(),en?/Open in Codex/:/在 Codex 打开/);
+        assert.match(await launch.getAttribute('aria-label'),en?/Kept unread/:/保留未读/);
+        const previousOpen = await message('open');
+        await task.locator('.clip').first().click();
+        assert.equal(await page.locator('h2').innerText(),kept.tasks[0].title);
+        assert.equal(await page.locator('h2 button').count(),0);
+        assert.deepEqual(await message('open'),previousOpen);
+        await click('back');
+        await launch.click();
+        assert.equal((await message('open')).unreadAt,null);
+        await page.evaluate(()=>window.disland.opened('accepted'));
+        assert.equal(await viewedCount(),beforeKept);
+      }
+      await push(baseline);
       const sizes = matrix ? [[280,405],[320,500],[415,620],[519,540],[520,540],[719,640],[720,640],[762,720]]
         : [[320,500],[415,620],[530,640],[725,600]];
       for(const [w,h] of sizes) {
         await area(w,h);
-        for(const v of ['compact','overview','list','settings']) {
+        for(const v of ['compact','overview','list','settings','captureSettings']) {
           await view(v);
           await shot(v+'-'+w);
+          if (v==='list') {
+            const fits = await page.locator('[data-filter]').evaluateAll(tabs=>tabs.every(tab=>{
+              const text = tab.lastElementChild || tab;
+              const count = text.lastChild;
+              const label = count.textContent;
+              count.textContent = label.replace(/\d+$/, '1000');
+              const inside = tab.scrollWidth<=tab.clientWidth+2;
+              count.textContent = label;
+              return inside;
+            }));
+            assert.ok(fits,locale+' four-digit filter count at '+w+'px');
+          }
         }
       }
       await area();
       await view('overview');
+      const stale = {...baseline,health:'offline',lastSync:Date.now()-3600000,report:{...baseline.report,directory:'denied'}};
+      await push(stale);
+      assert.match(await body(),en?/Tasks from the last sync/:/上次同步的任务/);
+      assert.match(await body(),en?/same Windows account/:/同一 Windows 账户/);
+      assert.doesNotMatch(await body(),/CODEX_HOME|sessions|会话目录/);
+      await shot('last-sync');
+      await click('refresh');
+      assert.deepEqual(await message('refresh'),{type:'refresh'});
+      await click('diagnose');
+      assert.match(await body(),/CODEX_HOME/);
+      await click('back');
       const empty = {...sample(),tasks:[],shortlist:[],report:{...sample().report,logs:0,index:'missing'}};
       await push(empty);
       assert.match(await body(),en?/No task records yet/:/尚未生成任务记录/);
       await shot('empty');
       await push({...empty,health:'offline',report:{...empty.report,directory:'missing'}});
-      assert.match(await body(),en?/Session folder missing/:/未找到会话目录/);
+      assert.match(await body(),en?/Unable to sync Codex tasks/:/暂时无法同步 Codex 任务/);
+      assert.match(await body(),en?/same Windows account/:/同一 Windows 账户/);
+      assert.doesNotMatch(await body(),/CODEX_HOME|sessions/);
       await shot('offline');
+      await click('diagnose');
+      assert.match(await body(),en?/Session folder missing/:/未找到会话目录/);
+      assert.match(await body(),/CODEX_HOME/);
+      await click('back');
+      const large = sample();
+      large.report.records.oversized = 16;
+      await push(large);
+      await view('compact');
+      assert.equal(await page.locator('.compact .brand .warning').count(),0);
+      await view('settings');
+      await click('diagnose');
+      assert.match(await body(),en?/Oversized 16/:/超长 16/);
+      assert.match(await body(),/2 MiB/);
+      await view('overview');
       await push({...empty,health:'partial',report:{...empty.report,records:{...empty.report.records,malformed:1}}});
       assert.match(await body(),en?/could not be parsed/:/无法解析/);
       const history = sample();
@@ -341,7 +528,9 @@ async function run() {
     await action('demo');
     await action('simulate');
     await action('exitDemo');
-    await action('settings');
+    assert.equal(await demo.locator('#island').getAttribute('data-view'),'diagnose');
+    assert.equal(await demo.evaluate(()=>document.activeElement.dataset.action),'demo');
+    await action('back');
     await action('toggleTitles');
     await action('back');
     await demo.locator('[data-open]').first().click();

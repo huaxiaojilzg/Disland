@@ -11,9 +11,9 @@ use windows_sys::Win32::{
 #[derive(Clone, Copy)]
 pub(super) struct Screen {
     pub handle: HMONITOR,
-    full: RECT,
-    area: RECT,
-    dpi: u32,
+    pub(super) full: RECT,
+    pub(super) area: RECT,
+    pub(super) dpi: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
