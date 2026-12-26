@@ -1,5 +1,7 @@
 # Disland 桌面灵动岛
 
+**首版优先支持 Codex 任务查看。** [试用三列任务预览](./codex/preview.html)，或查看[首版方案和原型图](./codex/README.md)。下方保留多场景的早期概念稿。
+
 | 设计稿 | 关注点 |
 | --- | --- |
 | [Windows 桌面](./desktop.png) | 音乐与 Codex 任务并行时，分别保留播放状态和任务耗时。 |

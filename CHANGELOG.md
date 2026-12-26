@@ -13,3 +13,6 @@
 - `docs(design): 添加 Windows 灵动岛原型与主题预览` 为比较收起和展开时的信息量，在[设计目录](./docs/design/island-concepts/README.md)提供三张原型图、生成提示词和[离线交互预览](./docs/design/island-concepts/preview.html)。可查看模拟 Wi-Fi 连接、音乐、Codex 执行与完成状态，演示并行提示和四款主题。
   - **验证** 核对三张 PNG 的尺寸、内容和文件哈希。在 Windows 的 Edge 中用 Playwright 检查 5 个场景与 4 款主题的 20 种组合、收起与展开、播放控件和任务完成提示。修复双胶囊在窄窗口下的横向溢出后，复测 320 至 1920 像素的 8 种窗口宽度均通过。
   - **风险与回退** 预览使用模拟数据，未接入系统服务，无法验证原生浮窗焦点、多屏或 DPI 行为。撤销时移除本次设计目录及其引用，保留其他记录。
+- `docs(design): 设计 Codex 三列任务速览与未读列表` 将灵动岛首版聚焦于查看任务。[方案与三张原型图](./docs/design/island-concepts/codex/README.md)说明标题排序、未读和接入边界。[交互预览](./docs/design/island-concepts/codex/preview.html)支持最多三列、更多筛选、未读补位和四款主题。
+  - **验证** 在 Windows Edge 中用 Playwright 检查六个示例任务的筛选、查看、恢复未读、完成、返回和键盘操作。修复矮窗口内列表撑开页面的问题后，复测 12 种窗口尺寸的 48 个布局组合及 4 款主题，均通过。
+  - **风险与回退** 本次只演示模拟数据，未验证真实 Codex 桌面会话可见性及原生浮窗行为。回退时移除新增的 Codex 设计子目录和入口，保留上一版多场景概念稿。
