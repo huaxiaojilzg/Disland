@@ -60,16 +60,16 @@
   .bar .more, .chip { padding:5px 12px; border-radius:18px; background:var(--chip); box-shadow:inset 0 0 0 1px var(--line) }
   .more { gap:4px; white-space:nowrap; flex:none }
   .more svg, .entry svg { width:14px; height:14px }
-  .mark { flex:none; display:inline-block; vertical-align:middle }
+  .mark { flex:none; display:inline-block; vertical-align:middle; background:currentColor; border-radius:50%; width:10px; height:10px }
   .unread { color:var(--green) }
   .running { color:var(--blue) }
+  [data-theme=dusk] .running { color:#155597 }
   .read, .muted, time { color:var(--muted) }
-  .mark.unread { background:var(--green); border-radius:50%; width:10px; height:10px }
-  .mark.running {
-    width:16px; height:16px; border-radius:50%; border:3px solid var(--line);
-    border-top-color:var(--blue); border-right-color:var(--blue); animation:spin 1.25s linear infinite;
+  .has-running .mark.running {
+    box-shadow:0 0 0 3px #479dff26, 0 0 7px #479dff66;
+    animation:breathe 2.4s ease-in-out infinite;
   }
-  @keyframes spin { to { transform:rotate(360deg) } }
+  @keyframes breathe { 50% { transform:scale(.8); opacity:.65 } }
   .clip { display:block; max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   .columns { display:grid; grid-template-columns:repeat(var(--cols),minmax(0,1fr)); align-items:stretch }
   .columns button { position:relative; min-width:0 }
@@ -106,9 +106,6 @@
   .detail p { font-size:15px; margin:16px 0; color:var(--muted); overflow-wrap:anywhere }
   .detail .unread svg { width:20px; height:20px }
   .detail .chip { display:flex; margin-left:auto; font-size:14px }
-  .track { height:5px; background:var(--line); border-radius:10px; margin:29px 0 10px; overflow:hidden }
-  .track::before { display:block; content:""; height:100%; width:70%; background:linear-gradient(90deg,transparent,var(--blue),transparent); animation:sweep 2s ease-in-out infinite alternate }
-  @keyframes sweep { from { translate:-50% } to { translate:90% } }
   footer {
     display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 20px;
     border-top:1px solid #ffffff90; background:#f1f6ffda; backdrop-filter:blur(25px); font-size:14px;
@@ -300,13 +297,15 @@
   }
   function detailView(t) {
     const action = t.kind === 'running'
-      ? '<div class="track"></div>'
+      ? ''
       : `<button class="chip" data-action="toggle">${t.kind === 'read' ? '标为未读' : '标为已读'}</button>`;
     return `${header}<div class="detail"><h2>${t.title}</h2>${meta(t,true)}<p>${t.note}</p>${action}</div>`;
   }
 
   function render(focusSelector) {
     const screen = current();
+    const running = tasks.some(t => t.kind === 'running');
+    island.classList.toggle('has-running', running);
     island.dataset.view = screen.view;
     island.style.setProperty('--cols', Math.max(1,shortlist().length));
     if (screen.view === 'list') {
@@ -317,7 +316,10 @@
     } else {
       island.innerHTML = quickView(screen.view === 'compact');
     }
-    $('#finish').disabled = !tasks.some(t => t.kind === 'running');
+    $('#finish').disabled = !running;
+    for (const animation of island.getAnimations({subtree:true})) {
+      if (animation.animationName === 'breathe') animation.startTime = 0;
+    }
     if (focusSelector) {
       const target = $(focusSelector) || island.querySelector('[aria-pressed=true],button');
       target.focus({preventScroll:true});
