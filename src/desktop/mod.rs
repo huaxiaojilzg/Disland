@@ -1,10 +1,12 @@
+mod client;
+mod links;
 mod screen;
 mod tray;
 mod window;
 
 use crate::{
     engine::{Command, Worker},
-    model::{Board, Theme},
+    model::Board,
 };
 use screen::{Layout, Screen};
 use serde::Deserialize;
@@ -32,6 +34,8 @@ const METRICS: u32 = WM_APP + 4;
 const ACTIVATE: u32 = WM_APP + 5;
 const RESTORE_TRAY: u32 = WM_APP + 6;
 const TIMER: usize = 1;
+const CHECK_FOCUS: usize = 2;
+const SETTLE_REGION: usize = 3;
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -52,22 +56,34 @@ pub fn show_error() {
 fn html() -> String {
     include_str!("../../ui/index.html")
         .replace("/* island.css */", include_str!("../../ui/island.css"))
+        .replace("/* companion.js */", include_str!("../../ui/companion.js"))
         .replace("/* island.js */", include_str!("../../ui/island.js"))
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum PageEvent {
-    Ready,
+    Ready {
+        outline: screen::Outline,
+    },
     Layout {
         width: u32,
         height: u32,
+        tail: u32,
         compact: bool,
     },
     Mark {
         id: String,
         read: bool,
     },
+    Open {
+        id: String,
+    },
+    Viewed {
+        id: String,
+    },
+    ToggleTether {},
+    ToggleGreeting {},
     Menu,
     Refresh,
 }
@@ -75,6 +91,7 @@ enum PageEvent {
 enum Update {
     Page(PageEvent),
     Tasks(Board),
+    Opened(links::Outcome),
 }
 
 struct App<'a> {
@@ -83,21 +100,33 @@ struct App<'a> {
     tray: Tray,
     screen: Screen,
     worker: &'a Worker,
+    opener: links::Opener,
+    opening: bool,
     board: Option<Board>,
     layout: Option<Layout>,
+    outline: screen::Outline,
     ready: bool,
     hidden: bool,
 }
 
 impl App<'_> {
+    fn open_result(&self, outcome: links::Outcome) {
+        if let Ok(json) = serde_json::to_string(&outcome) {
+            let _ = self
+                .webview
+                .evaluate_script(&format!("window.disland.opened({json})"));
+        }
+    }
+
     fn send_area(&self) {
         let (w, h) = self.screen.logical_size();
+        let h = h.min(screen::MAX_HEIGHT as i32);
         let _ = self
             .webview
             .evaluate_script(&format!("window.disland.setArea({w},{h})"));
     }
 
-    fn send_tasks(&self) {
+    fn send_tasks(&self, completions: usize) {
         if self.ready
             && let Some(board) = &self.board
             && let Ok(json) = serde_json::to_string(board)
@@ -105,7 +134,7 @@ impl App<'_> {
             // ExecuteScript receives a JSON value, never an interpolated title.
             let _ = self
                 .webview
-                .evaluate_script(&format!("window.disland.receive({json})"));
+                .evaluate_script(&format!("window.disland.receive({json},{completions})"));
         }
     }
 
@@ -124,7 +153,9 @@ impl App<'_> {
     fn place(&mut self) {
         if let Some(layout) = self.layout {
             self.hidden = self.screen.covered(self.hwnd);
-            self.screen.position(self.hwnd, layout, !self.hidden);
+            if self.screen.clip(self.hwnd, layout, &self.outline, false) {
+                self.screen.position(self.hwnd, !self.hidden);
+            }
         }
     }
 
@@ -137,12 +168,9 @@ impl App<'_> {
     }
 
     fn menu(&mut self) {
-        let theme = self
-            .board
-            .as_ref()
-            .map(|b| b.theme)
-            .unwrap_or(Theme::Obsidian);
-        let Some(choice) = tray::menu(self.hwnd, theme, self.screen, self.compact()) else {
+        let initial = Board::default();
+        let board = self.board.as_ref().unwrap_or(&initial);
+        let Some(choice) = tray::menu(self.hwnd, board, self.screen, self.compact()) else {
             return;
         };
         match choice {
@@ -155,11 +183,15 @@ impl App<'_> {
                 "compact"
             }),
             Choice::More => self.root_view("list"),
+            Choice::Settings => self.root_view("settings"),
             Choice::Refresh => {
                 let _ = self.worker.sender.send(Command::Refresh);
             }
-            Choice::Theme(theme) => {
-                let _ = self.worker.sender.send(Command::Theme(theme));
+            Choice::Tether => {
+                let _ = self.worker.sender.send(Command::ToggleTether);
+            }
+            Choice::Greeting => {
+                let _ = self.worker.sender.send(Command::ToggleGreeting);
             }
             Choice::Screen(screen) => self.new_screen(screen),
         }
@@ -168,38 +200,99 @@ impl App<'_> {
     fn update(&mut self, update: Update) {
         match update {
             Update::Tasks(board) => {
+                let completions = self
+                    .board
+                    .as_ref()
+                    .filter(|_| self.ready && !self.hidden && self.compact())
+                    .map_or(0, |previous| board.completions_since(previous));
                 self.tray.update(&board);
                 self.board = Some(board);
-                self.send_tasks();
+                self.send_tasks(completions);
             }
-            Update::Page(PageEvent::Ready) => {
+            Update::Page(PageEvent::Ready { outline }) => {
+                if self.ready
+                    || !(16..=96).contains(&outline.len())
+                    || outline.iter().flatten().any(|p| *p > 44)
+                {
+                    return;
+                }
+                self.outline = outline;
                 self.ready = true;
                 self.send_area();
-                self.send_tasks();
+                self.send_tasks(0);
             }
             Update::Page(PageEvent::Layout {
                 width,
                 height,
+                tail,
                 compact,
             }) => {
-                if !(1..=1024).contains(&width) || !(1..=4096).contains(&height) {
+                if !self.ready
+                    || !(1..=screen::MAX_WIDTH).contains(&width)
+                    || !(1..=screen::MAX_HEIGHT).contains(&height)
+                    || !matches!(tail, 0 | screen::REST | screen::TRAVEL)
+                {
                     return;
                 }
                 let layout = Layout {
                     width,
                     height,
+                    tail,
                     compact,
                 };
-                if self.layout != Some(layout) {
-                    self.layout = Some(layout);
+                let previous = self.layout.replace(layout);
+                if previous.is_none() {
                     self.place();
+                } else if previous != Some(layout) {
+                    // A view change swaps masks without resizing the HWND.
+                    let settling = unsafe { SetTimer(self.hwnd, SETTLE_REGION, 64, None) } != 0;
+                    self.screen.clip(self.hwnd, layout, &self.outline, settling);
                 }
             }
             Update::Page(PageEvent::Mark { id, read }) => {
                 let _ = self.worker.sender.send(Command::Mark { id, read });
             }
+            Update::Page(PageEvent::Viewed { id }) => {
+                let _ = self.worker.sender.send(Command::Viewed { id });
+            }
+            Update::Page(PageEvent::Open { id }) => {
+                if self.opening {
+                    return;
+                }
+                // Reading is about the user's click, not Shell acknowledgement.
+                // Never let a delayed opener clear a newly completed turn.
+                if self.board.as_ref().is_some_and(|b| {
+                    b.tasks
+                        .iter()
+                        .any(|t| t.id == id && t.kind == crate::model::Kind::Unread)
+                }) {
+                    let _ = self.worker.sender.send(Command::Viewed { id: id.clone() });
+                }
+                let Some(request) = self
+                    .board
+                    .as_ref()
+                    .and_then(|b| links::Request::for_task(b, &id))
+                else {
+                    self.open_result(links::Outcome::Invalid);
+                    return;
+                };
+                self.opening = self.opener.submit(request);
+                if !self.opening {
+                    self.open_result(links::Outcome::Failed);
+                }
+            }
+            Update::Opened(outcome) => {
+                self.opening = false;
+                self.open_result(outcome);
+            }
             Update::Page(PageEvent::Refresh) => {
                 let _ = self.worker.sender.send(Command::Refresh);
+            }
+            Update::Page(PageEvent::ToggleTether {}) => {
+                let _ = self.worker.sender.send(Command::ToggleTether);
+            }
+            Update::Page(PageEvent::ToggleGreeting {}) => {
+                let _ = self.worker.sender.send(Command::ToggleGreeting);
             }
             Update::Page(PageEvent::Menu) => self.menu(),
         }
@@ -271,8 +364,31 @@ impl App<'_> {
                         continue;
                     }
                     BLUR => {
-                        if !self.compact() && unsafe { GetForegroundWindow() } != self.hwnd {
-                            self.root_view("compact");
+                        // UIA/WebView focus transfers can briefly deactivate
+                        // the host. Recheck once the new owner has settled.
+                        unsafe {
+                            SetTimer(self.hwnd, CHECK_FOCUS, 145, None);
+                        }
+                        continue;
+                    }
+                    WM_TIMER if msg.wParam == CHECK_FOCUS => {
+                        unsafe {
+                            KillTimer(self.hwnd, CHECK_FOCUS);
+                        }
+                        if unsafe { GetForegroundWindow() } != self.hwnd && self.ready {
+                            let _ = self.webview.evaluate_script("window.disland.cancelPull()");
+                            if !self.opening && !self.compact() {
+                                self.root_view("compact");
+                            }
+                        }
+                        continue;
+                    }
+                    WM_TIMER if msg.wParam == SETTLE_REGION => {
+                        unsafe {
+                            KillTimer(self.hwnd, SETTLE_REGION);
+                        }
+                        if let Some(layout) = self.layout {
+                            self.screen.clip(self.hwnd, layout, &self.outline, false);
                         }
                         continue;
                     }
@@ -308,13 +424,15 @@ pub fn run(root: PathBuf, data: PathBuf) -> Result<(), Box<dyn Error>> {
     let worker = Worker::start(root, data.join("state.json"), move |board| {
         forward(Update::Tasks(board))
     });
+    let forward = notify.clone();
+    let opener = links::Opener::start(move |result| forward(Update::Opened(result)));
     let mut context = WebContext::new(Some(data.join("WebView2")));
     // WebView2 reports NavigateToString as a data URI at navigation start,
     // then exposes about:blank as the document URL. Never allow a second page.
     let initial_page = Cell::new(true);
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_html(html())
-        .with_background_color((36, 38, 45, 255))
+        .with_transparent(true)
         .with_focused(false)
         .with_devtools(false)
         .with_general_autofill_enabled(false)
@@ -343,8 +461,11 @@ pub fn run(root: PathBuf, data: PathBuf) -> Result<(), Box<dyn Error>> {
         tray: Tray::new(hwnd, window.icon),
         screen,
         worker: &worker,
+        opener,
+        opening: false,
         board: None,
         layout: None,
+        outline: Vec::new(),
         ready: false,
         hidden: false,
     };
@@ -355,6 +476,25 @@ pub fn run(root: PathBuf, data: PathBuf) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_buttons_send_only_the_two_local_preferences() {
+        assert!(matches!(
+            serde_json::from_str::<PageEvent>(r#"{"type":"toggleTether"}"#),
+            Ok(PageEvent::ToggleTether {})
+        ));
+        assert!(matches!(
+            serde_json::from_str::<PageEvent>(r#"{"type":"toggleGreeting"}"#),
+            Ok(PageEvent::ToggleGreeting {})
+        ));
+        for invalid in [
+            r#"{"type":"toggleTether","path":"other"}"#,
+            r#"{"type":"toggleGreeting","id":"job/one"}"#,
+            r#"{"type":"theme","name":"cloud"}"#,
+        ] {
+            assert!(serde_json::from_str::<PageEvent>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn only_accepts_the_documented_page_commands() {

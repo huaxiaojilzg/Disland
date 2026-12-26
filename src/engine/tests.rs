@@ -81,6 +81,104 @@ fn mark(id: &str, read: bool) -> Command {
 }
 
 #[test]
+fn resuming_an_unread_chat_shows_only_the_new_running_turn() {
+    let f = Fixture::new();
+    f.baseline();
+    f.name("重复运行");
+    let mut engine = f.engine();
+    f.append(&format!("{HEADER}\n{START}\n{DONE}\n"));
+    assert_eq!(engine.apply(Command::Refresh).shortlist, ["work/a"]);
+    let again = START.replace("\"a\"", "\"b\"").replace(":1}", ":6}");
+    f.append(&format!("{again}\n"));
+    let board = engine.apply(Command::Refresh);
+    assert_eq!(board.shortlist, ["work/b"]);
+    assert_eq!(board.counts(), (1, 0));
+    assert_eq!(board.tasks.len(), 1);
+    assert_eq!(board, f.engine().apply(Command::Refresh));
+}
+
+#[test]
+fn viewing_and_manually_keeping_unread_are_distinct_across_turns_and_restarts() {
+    let f = Fixture::new();
+    f.baseline();
+    f.append(&format!("{HEADER}\n{START}\n"));
+    let mut engine = f.engine();
+    let view = |id: &str| Command::Viewed { id: id.into() };
+    let running = engine.apply(Command::Refresh);
+    assert_eq!(engine.apply(view("work/a")), running);
+    f.append(&format!("{DONE}\n"));
+    assert_eq!(engine.apply(Command::Refresh).counts(), (0, 1));
+    assert_eq!(engine.apply(view("work/a")).counts(), (0, 0));
+    assert_eq!(engine.apply(view("work/a")).counts(), (0, 0));
+    assert!(engine.apply(mark("work/a", false)).tasks[0].kept_unread);
+    let mut engine = f.engine();
+    engine.apply(Command::Refresh);
+    assert_eq!(engine.apply(view("work/a")).counts(), (0, 1));
+
+    f.append(&format!(
+        "{}\n",
+        START.replace("\"a\"", "\"b\"").replace(":1}", ":6}")
+    ));
+    let again = engine.apply(Command::Refresh);
+    assert_eq!(again.counts(), (1, 1));
+    assert!(
+        again
+            .tasks
+            .iter()
+            .any(|t| t.id == "work/a" && t.previous && t.kept_unread)
+    );
+    assert_eq!(again.shortlist, ["work/b"]);
+    f.append(&format!(
+        "{}\n",
+        DONE.replace("\"a\"", "\"b\"").replace(":5,", ":8,")
+    ));
+    assert_eq!(engine.apply(Command::Refresh).counts(), (0, 2));
+    assert_eq!(engine.apply(view("work/a")).counts(), (0, 2));
+    let read_new = engine.apply(view("work/b"));
+    assert_eq!(read_new.counts(), (0, 1));
+    assert!(read_new.shortlist.is_empty());
+    let cleared = engine.apply(mark("work/a", true));
+    assert_eq!(cleared.counts(), (0, 0));
+    assert_eq!(cleared.tasks.len(), 1);
+    assert_eq!(cleared, f.engine().apply(Command::Refresh));
+}
+
+#[test]
+fn neko_greets_only_observed_successes_and_respects_persisted_preferences() {
+    let f = Fixture::new();
+    f.baseline();
+    f.append(&format!("{HEADER}\n{START}\n"));
+    let mut engine = f.engine();
+    let running = engine.apply(Command::Refresh);
+    assert!(!running.hide_tether && !running.mute_greeting);
+    f.append(&format!("{DONE}\n"));
+    let finished = engine.apply(Command::Refresh);
+    assert_eq!(finished.completions_since(&running), 1);
+    assert_eq!(finished.completions_since(&Board::default()), 0);
+    assert_eq!(finished.completions_since(&finished), 0);
+    assert_eq!(
+        engine
+            .apply(mark("work/a", true))
+            .completions_since(&finished),
+        0
+    );
+    let mut stale = running.clone();
+    stale.health = Health::Offline;
+    assert_eq!(finished.completions_since(&stale), 0);
+    for phase in [Phase::Failed, Phase::Interrupted] {
+        let mut problem = finished.clone();
+        problem.tasks[0].phase = phase;
+        assert_eq!(problem.completions_since(&running), 0);
+    }
+    assert!(engine.apply(Command::ToggleTether).hide_tether);
+    engine.apply(Command::ToggleGreeting);
+    let restored = f.engine().apply(Command::Refresh);
+    assert!(restored.hide_tether && restored.mute_greeting);
+    assert_eq!(restored.completions_since(&running), 0);
+    assert!(!engine.apply(Command::ToggleGreeting).mute_greeting);
+}
+
+#[test]
 fn first_run_baselines_history_and_never_writes_to_codex() {
     let f = Fixture::new();
     f.name("测试标题");
@@ -95,10 +193,8 @@ fn first_run_baselines_history_and_never_writes_to_codex() {
     assert_eq!(board.tasks[0].kind, Kind::Read);
     assert!(!serde_json::to_string(&board).unwrap().contains("private"));
     assert_eq!(engine.apply(mark("work/a", false)).counts(), (0, 1));
-    engine.apply(Command::Theme(Theme::Dusk));
     let board = f.engine().apply(Command::Refresh);
     assert_eq!(board.counts(), (0, 1));
-    assert_eq!(board.theme, Theme::Dusk);
     let stored = fs::read_to_string(&f.state).unwrap();
     assert!(!stored.contains("测试标题") && !stored.contains("private"));
     assert_eq!(fs::read_to_string(&f.log).unwrap(), content);
@@ -198,7 +294,7 @@ fn damaged_settings_are_preserved_and_failed_writes_retry() {
     fs::write(&f.state, "broken").unwrap();
     let mut engine = f.engine();
     assert!(engine.apply(Command::Refresh).save_failed);
-    assert!(engine.apply(Command::Theme(Theme::Cloud)).save_failed);
+    assert!(engine.apply(Command::ToggleGreeting).save_failed);
     assert_eq!(fs::read_to_string(&f.state).unwrap(), "broken");
 
     fs::remove_file(&f.state).unwrap();
@@ -223,8 +319,8 @@ fn worker_publishes_status_changes_and_stops_cleanly() {
     let wait = Duration::from_secs(5);
     assert_eq!(rx.recv_timeout(wait).unwrap().counts(), (1, 0));
     worker.sender.send(Command::Refresh).unwrap();
-    worker.sender.send(Command::Theme(Theme::Aurora)).unwrap();
-    assert_eq!(rx.recv_timeout(wait).unwrap().theme, Theme::Aurora);
+    worker.sender.send(Command::ToggleTether).unwrap();
+    assert!(rx.recv_timeout(wait).unwrap().hide_tether);
     f.append(&format!("{DONE}\n"));
     worker.sender.send(Command::Refresh).unwrap();
     let board = rx.recv_timeout(wait).unwrap();

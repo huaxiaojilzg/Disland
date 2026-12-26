@@ -3,7 +3,7 @@ use super::{
     screen::{self, Screen},
     wide,
 };
-use crate::model::{Board, Theme};
+use crate::model::Board;
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -16,8 +16,10 @@ use windows_sys::Win32::{
 pub(super) enum Choice {
     Toggle,
     More,
+    Settings,
     Refresh,
-    Theme(Theme),
+    Tether,
+    Greeting,
     Screen(Screen),
     Quit,
 }
@@ -39,7 +41,7 @@ impl Tray {
                 ..Default::default()
             },
         };
-        tray.tip("Disland · Codex 任务");
+        tray.tip("Disland · 黑猫值班");
         tray.add();
         tray
     }
@@ -60,7 +62,9 @@ impl Tray {
 
     pub fn update(&mut self, board: &Board) {
         let (active, unread) = board.counts();
-        self.tip(&format!("Disland · 未读 {unread} · 进行中 {active}"));
+        self.tip(&format!(
+            "Disland · 黑猫值班 · 未读 {unread} · 进行中 {active}"
+        ));
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &self.data);
         }
@@ -77,7 +81,7 @@ impl Drop for Tray {
 
 /// Keep native menu IDs local to one invocation. Never interpret arbitrary
 /// window messages as application commands.
-pub(super) fn menu(window: HWND, theme: Theme, display: Screen, compact: bool) -> Option<Choice> {
+pub(super) fn menu(window: HWND, board: &Board, display: Screen, compact: bool) -> Option<Choice> {
     use Choice::*;
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
@@ -106,14 +110,9 @@ pub(super) fn menu(window: HWND, theme: Theme, display: Screen, compact: bool) -
     push("更多任务", More, false);
     push("立即刷新", Refresh, false);
     separator();
-    for (name, value) in [
-        ("曜石", crate::model::Theme::Obsidian),
-        ("云白", crate::model::Theme::Cloud),
-        ("极光", crate::model::Theme::Aurora),
-        ("暮霞", crate::model::Theme::Dusk),
-    ] {
-        push(name, Theme(value), theme == value);
-    }
+    push("灵动岛设置", Settings, false);
+    push("显示拉绳小猫", Tether, !board.hide_tether);
+    push("完成时小猫问候", Greeting, !board.mute_greeting);
     let screens = screen::all();
     if screens.len() > 1 {
         separator();

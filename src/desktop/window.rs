@@ -83,7 +83,6 @@ impl Window {
                 mutex,
             };
             let class = WNDCLASSW {
-                style: CS_DROPSHADOW,
                 hInstance: instance,
                 hIcon: owner.icon,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -99,7 +98,7 @@ impl Window {
                 Ordering::Relaxed,
             );
             owner.hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
                 owner.class_name.as_ptr(),
                 w!("Disland · Codex 任务"),
                 WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
@@ -136,6 +135,8 @@ impl Drop for Window {
         unsafe {
             if !self.hwnd.is_null() {
                 KillTimer(self.hwnd, TIMER);
+                KillTimer(self.hwnd, super::CHECK_FOCUS);
+                KillTimer(self.hwnd, super::SETTLE_REGION);
                 DestroyWindow(self.hwnd);
             }
             UnregisterClassW(self.class_name.as_ptr(), self.instance);

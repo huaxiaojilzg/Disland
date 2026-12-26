@@ -1,4 +1,4 @@
-use crate::model::{Board, Health, Phase, Task, Theme, now_ms};
+use crate::model::{Board, Health, Phase, Task, now_ms};
 use crate::settings::Settings;
 use crate::source::Source;
 use std::path::PathBuf;
@@ -11,8 +11,10 @@ mod tests;
 
 pub enum Command {
     Refresh,
+    Viewed { id: String },
     Mark { id: String, read: bool },
-    Theme(Theme),
+    ToggleTether,
+    ToggleGreeting,
     Stop,
 }
 
@@ -62,6 +64,16 @@ impl Engine {
                     Err(_) => self.health = Health::Offline,
                 }
             }
+            Command::Viewed { id } => {
+                if !self.settings.kept_unread(&id)
+                    && let Some(task) = self.tasks.iter().find(|t| t.id() == id)
+                    && task.phase != Phase::Running
+                    && !self.settings.is_read(&id, task.at)
+                {
+                    self.settings.mark(&id, task.at, true);
+                    self.dirty = true;
+                }
+            }
             Command::Mark { id, read } => {
                 if let Some(task) = self.tasks.iter().find(|t| t.id() == id)
                     && task.phase != Phase::Running
@@ -71,8 +83,12 @@ impl Engine {
                     self.dirty = true;
                 }
             }
-            Command::Theme(theme) => {
-                self.settings.theme = theme;
+            Command::ToggleTether => {
+                self.settings.hide_tether = !self.settings.hide_tether;
+                self.dirty = true;
+            }
+            Command::ToggleGreeting => {
+                self.settings.mute_greeting = !self.settings.mute_greeting;
                 self.dirty = true;
             }
             Command::Stop => unreachable!("handled by the worker"),

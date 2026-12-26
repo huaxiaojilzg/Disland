@@ -15,20 +15,21 @@ pub fn check(root: PathBuf, file: PathBuf) -> bool {
     };
     let board = Board::from_tasks(&scan.tasks, &settings);
     let (running, unread) = board.counts();
-    let named = scan
+    let named = board
         .tasks
         .iter()
         .filter(|t| t.title != "未命名任务")
         .count();
     let current_running = std::env::var("CODEX_THREAD_ID").ok().map(|id| {
-        scan.tasks
-            .iter()
-            .any(|t| t.thread == id && t.phase == Phase::Running)
+        board.tasks.iter().any(|t| {
+            t.id.split_once('/').is_some_and(|(thread, _)| thread == id)
+                && t.phase == Phase::Running
+        })
     });
     println!(
         "source={:?} tasks={} named={} running={} unread={} visible={} settings_ok={} current_running={:?}",
         scan.health,
-        scan.tasks.len(),
+        board.tasks.len(),
         named,
         running,
         unread,

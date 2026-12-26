@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::settings::Settings;
@@ -9,16 +9,6 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    Obsidian,
-    Cloud,
-    Aurora,
-    Dusk,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -56,10 +46,13 @@ pub enum Kind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DisplayTask {
     pub id: String,
     pub title: String,
     pub kind: Kind,
+    pub kept_unread: bool,
+    pub previous: bool,
     pub phase: Phase,
     pub at: u64,
     pub note: String,
@@ -79,7 +72,8 @@ pub enum Health {
 pub struct Board {
     pub tasks: Vec<DisplayTask>,
     pub shortlist: Vec<String>,
-    pub theme: Theme,
+    pub hide_tether: bool,
+    pub mute_greeting: bool,
     pub health: Health,
     pub last_sync: Option<u64>,
     pub save_failed: bool,
@@ -87,10 +81,25 @@ pub struct Board {
 
 impl Board {
     pub fn from_tasks(tasks: &[Task], settings: &Settings) -> Self {
+        // Choose a representative *before* sorting unread results. Otherwise
+        // a previous unread completion hides the new running turn in this chat.
+        let mut latest = HashMap::<&str, &Task>::new();
+        let rank = |t: &Task| (t.at, t.phase == Phase::Running);
+        for t in tasks {
+            let last = latest.entry(&t.thread).or_insert(t);
+            if (rank(t), &t.turn) > (rank(last), &last.turn) {
+                *last = t;
+            }
+        }
         let mut rows: Vec<_> = tasks
             .iter()
-            .map(|task| {
+            .filter_map(|task| {
                 let id = task.id();
+                let previous = latest[task.thread.as_str()].turn != task.turn;
+                let kept_unread = task.phase != Phase::Running && settings.kept_unread(&id);
+                if previous && !kept_unread {
+                    return None;
+                }
                 let kind = if task.phase == Phase::Running {
                     Kind::Running
                 } else if settings.is_read(&id, task.at) {
@@ -98,14 +107,16 @@ impl Board {
                 } else {
                     Kind::Unread
                 };
-                DisplayTask {
+                Some(DisplayTask {
                     id,
                     title: task.title.clone(),
                     kind,
+                    kept_unread,
+                    previous,
                     phase: task.phase,
                     at: task.at,
                     note: task.note.clone(),
-                }
+                })
             })
             .collect();
         rows.sort_unstable_by(|a, b| {
@@ -115,17 +126,17 @@ impl Board {
                 .then_with(|| a.id.cmp(&b.id))
         });
 
-        // One place for the most recent unread result. Keep the other slots
-        // useful even if multiple turns of a conversation finished in a burst.
-        let mut unread = rows.iter().filter(|t| t.kind == Kind::Unread);
+        // Manually kept results from earlier turns remain accessible in More,
+        // but can never displace the current turn on the island.
+        let mut unread = rows
+            .iter()
+            .filter(|t| !t.previous && t.kind == Kind::Unread);
         let first = unread.next();
         let running = rows.iter().filter(|t| t.kind == Kind::Running);
-        let mut threads = HashSet::new();
         let shortlist = first
             .into_iter()
             .chain(running)
             .chain(unread)
-            .filter(|t| threads.insert(t.id.split_once('/').unwrap().0))
             .take(3)
             .map(|t| t.id.clone())
             .collect();
@@ -133,9 +144,28 @@ impl Board {
         Self {
             tasks: rows,
             shortlist,
-            theme: settings.theme,
+            hide_tether: settings.hide_tether,
+            mute_greeting: settings.mute_greeting,
             ..Self::default()
         }
+    }
+
+    /// Celebrate only an observed successful finish, never backfilled history,
+    /// recovery from an outage, or a change to the user's read markers.
+    pub fn completions_since(&self, previous: &Self) -> usize {
+        if self.health != Health::Ready || previous.health != Health::Ready || self.mute_greeting {
+            return 0;
+        }
+        let active: HashSet<_> = previous
+            .tasks
+            .iter()
+            .filter(|t| t.phase == Phase::Running)
+            .map(|t| &t.id)
+            .collect();
+        self.tasks
+            .iter()
+            .filter(|t| t.phase == Phase::Completed && !t.previous && active.contains(&t.id))
+            .count()
     }
 
     pub fn counts(&self) -> (usize, usize) {
@@ -175,8 +205,8 @@ mod tests {
             ..Settings::default()
         };
         let board = Board::from_tasks(&tasks, &settings);
-        assert_eq!(board.counts(), (4, 2));
-        assert_eq!(board.shortlist, ["a/22", "d/19", "c/17"]);
+        assert_eq!(board.counts(), (4, 1));
+        assert_eq!(board.shortlist, ["b/18", "a/23", "d/19"]);
         settings.mark("a/22", 22, true);
         assert_eq!(
             Board::from_tasks(&tasks, &settings).shortlist,
