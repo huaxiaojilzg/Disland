@@ -84,13 +84,16 @@ impl Opener {
                     break;
                 }
                 let result = if initialized {
+                    // A launch can create a blank window before ShellExecute
+                    // returns. Classify the start before handing off the URI.
+                    let cold = !client::has_window();
                     // A queued click must not launch an app over a different
                     // foreground window the user has since switched to.
                     if origin == 0 || client::foreground() != origin {
                         Outcome::Unconfirmed
                     } else {
                         let outcome = dispatch(&request);
-                        client::confirm(&request, origin, outcome, &stop)
+                        client::confirm(&request, origin, outcome, cold, &stop)
                     }
                 } else {
                     Outcome::Failed

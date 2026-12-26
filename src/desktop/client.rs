@@ -7,7 +7,7 @@ use crate::model::{Board, DisplayTask, Health, Kind};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -130,12 +130,17 @@ fn find_client() -> Option<HWND> {
     found.into_iter().find(|h| *h as isize == foreground())
 }
 
+pub(super) fn has_window() -> bool {
+    find_client().is_some()
+}
+
 // Handle only user-initiated jumps. If focus has moved to another app while
 // Windows was opening the URI, don't reclaim it on a delayed callback.
 pub(super) fn confirm(
     request: &Request,
     origin: isize,
     outcome: Outcome,
+    cold: bool,
     stop: &AtomicBool,
 ) -> Outcome {
     if outcome != Outcome::Accepted {
@@ -148,7 +153,7 @@ pub(super) fn confirm(
                 if unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) } < 0 {
                     return Outcome::Unconfirmed;
                 }
-                let outcome = activate(request, origin, stop);
+                let outcome = activate(request, origin, cold, stop);
                 unsafe { CoUninitialize() };
                 outcome
             })
@@ -177,13 +182,42 @@ fn activation(origin: isize, active: isize, target: isize, minimized: bool) -> A
     }
 }
 
-fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
+struct Confirmation {
+    deadline: Instant,
+    invoked: bool,
+}
+
+impl Confirmation {
+    fn new(start: Instant, cold: bool) -> Self {
+        Self {
+            deadline: start + Duration::from_secs(if cold { 40 } else { 4 }),
+            invoked: false,
+        }
+    }
+
+    fn pending(&self, now: Instant, stop: &AtomicBool) -> bool {
+        now < self.deadline && !stop.load(Ordering::Relaxed)
+    }
+
+    fn begin_invoke(&mut self, now: Instant, stop: &AtomicBool) -> bool {
+        if self.invoked || !self.pending(now, stop) {
+            return false;
+        }
+        self.invoked = true;
+        true
+    }
+}
+
+fn activate(request: &Request, origin: isize, cold: bool, stop: &AtomicBool) -> Outcome {
     let mut client = find_client();
-    let cold = client.is_none();
-    // A cold app may need several seconds to create its first native window.
-    for _ in 0..40 {
-        if client.is_some() || stop.load(Ordering::Relaxed) {
-            break;
+    let cold = cold || client.is_none();
+    // Window creation, loading the sidebar and rendering the selected chat
+    // share one deadline. A visible but empty window is still starting up.
+    let mut progress = Confirmation::new(Instant::now(), cold);
+    while client.is_none() && progress.pending(Instant::now(), stop) {
+        let active = foreground();
+        if active != 0 && active != origin && !is_client(active as HWND) {
+            return Outcome::Unconfirmed;
         }
         thread::sleep(Duration::from_millis(150));
         client = find_client();
@@ -193,7 +227,7 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
         // automating an unverified window or infer a read receipt.
         return Outcome::Unconfirmed;
     };
-    if stop.load(Ordering::Relaxed) || !is_client(hwnd) {
+    if !progress.pending(Instant::now(), stop) || !is_client(hwnd) {
         return Outcome::Unconfirmed;
     }
     let target = hwnd as isize;
@@ -228,24 +262,26 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
         let _ = focus_client(hwnd, origin, stop);
         thread::sleep(Duration::from_millis(140));
     }
-    for attempt in 0..=if cold { 8 } else { 4 } {
-        if attempt > 0 {
-            thread::sleep(Duration::from_millis(240));
-        }
-        if stop.load(Ordering::Relaxed) || foreground() != hwnd as isize || !is_client(hwnd) {
+    while progress.pending(Instant::now(), stop) {
+        if foreground() != target || !is_client(hwnd) {
             break;
         }
-        match unsafe { verify_or_select(hwnd, request, stop) } {
+        match unsafe { verify_or_select(hwnd, request, stop, &mut progress) } {
             // UI Automation can take time even for a header match. Do not
             // acknowledge the task if focus was lost during that query.
             Ok(Some(true)) => {
-                if !stop.load(Ordering::Relaxed) && is_client(hwnd) && foreground() == target {
+                if progress.pending(Instant::now(), stop)
+                    && is_client(hwnd)
+                    && foreground() == target
+                {
                     return Outcome::Accepted;
                 }
                 break;
             }
-            Ok(Some(false)) | Err(_) => break,
-            Ok(None) => continue, // Still loading. Never invoke a button twice.
+            Ok(Some(false)) => break,
+            // UIA can temporarily lose the document when the renderer starts.
+            Err(_) if !cold => break,
+            Ok(None) | Err(_) => thread::sleep(Duration::from_millis(240)),
         }
     }
     Outcome::Unconfirmed
@@ -317,6 +353,7 @@ unsafe fn verify_or_select(
     hwnd: HWND,
     request: &Request,
     stop: &AtomicBool,
+    progress: &mut Confirmation,
 ) -> Result<Option<bool>> {
     unsafe {
         let ui = automation()?;
@@ -327,6 +364,9 @@ unsafe fn verify_or_select(
         let named =
             ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(request.title.as_str()))?;
         let toolbar = by_type(UIA_ToolBarControlTypeId)?;
+        if progress.invoked {
+            return Ok(in_header(&root, &toolbar, &named)?.then_some(true));
+        }
         let rows = ui.CreateAndCondition(&named, &by_type(UIA_ListItemControlTypeId)?)?;
         let items = root.FindAll(TreeScope_Descendants, &rows)?;
         let same = in_header(&root, &toolbar, &named)?;
@@ -383,29 +423,47 @@ unsafe fn verify_or_select(
         if button.CurrentIsOffscreen()?.as_bool()
             || !button.CurrentIsEnabled()?.as_bool()
             || button.CurrentName()? != request.title.as_str()
-            || stop.load(Ordering::Relaxed)
             || !is_client(hwnd)
             || foreground() != hwnd as isize
+            || !progress.begin_invoke(Instant::now(), stop)
         {
             return Ok(Some(false));
         }
+        // An error can arrive after the click reached the app. Never repeat it.
         invoke.Invoke()?;
-        for _ in 0..7 {
-            thread::sleep(Duration::from_millis(100));
-            if stop.load(Ordering::Relaxed) || foreground() != hwnd as isize {
-                return Ok(Some(false));
-            }
-            if in_header(&root, &toolbar, &named)? && foreground() == hwnd as isize {
-                return Ok(Some(true));
-            }
-        }
-        Ok(Some(false))
+        Ok(None)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_start_can_finish_after_the_window_appears_without_a_second_click() {
+        let start = Instant::now();
+        let stop = AtomicBool::new(false);
+        let mut cold = Confirmation::new(start, true);
+        let warm = Confirmation::new(start, false);
+        let window = start + Duration::from_secs(10);
+        assert!(!warm.pending(window, &stop));
+        assert!(cold.begin_invoke(window, &stop));
+        let rendered = start + Duration::from_secs(26);
+        assert!(cold.pending(rendered, &stop));
+        assert!(!cold.begin_invoke(rendered, &stop));
+        assert!(!cold.pending(start + Duration::from_secs(40), &stop));
+    }
+
+    #[test]
+    fn cancellation_or_expiry_during_a_ui_query_prevents_selection() {
+        let start = Instant::now();
+        let stop = AtomicBool::new(false);
+        let mut progress = Confirmation::new(start, true);
+        assert!(!progress.begin_invoke(start + Duration::from_secs(41), &stop));
+        stop.store(true, Ordering::Relaxed);
+        assert!(!progress.pending(start, &stop));
+        assert!(!progress.begin_invoke(start, &stop));
+    }
 
     #[test]
     fn partial_logs_allow_confirmation_but_never_sidebar_invocation() {
