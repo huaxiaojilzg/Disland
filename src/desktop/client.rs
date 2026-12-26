@@ -189,6 +189,20 @@ enum Verification {
     Rejected,
 }
 
+impl Verification {
+    fn with_foreground(self, active: isize, target: isize) -> Self {
+        // Windows can briefly have no foreground window during activation.
+        // Discard a match from that interval and verify again after focus settles.
+        if active == 0 && self != Self::Rejected {
+            Self::Pending
+        } else if active == target {
+            self
+        } else {
+            Self::Rejected
+        }
+    }
+}
+
 struct Confirmation {
     deadline: Instant,
     cold: bool,
@@ -226,23 +240,24 @@ impl Confirmation {
     }
 
     fn verify_foreground(&mut self, hwnd: HWND, request: &Request, stop: &AtomicBool) -> Outcome {
+        let target = hwnd as isize;
         while self.pending(Instant::now(), stop) {
-            if foreground() != hwnd as isize || !is_client(hwnd) {
+            let active = foreground();
+            if active == 0 {
+                thread::sleep(Duration::from_millis(80));
+                continue;
+            }
+            if active != target || !is_client(hwnd) {
                 break;
             }
             // SAFETY: confirm initialized COM on this thread. No UIA objects escape.
             let query = unsafe { verify_or_select(hwnd, request, stop, self) };
-            match self.resolve(query) {
-                Verification::Confirmed => {
-                    // The user may have switched away while UI Automation was blocked.
-                    if self.pending(Instant::now(), stop)
-                        && is_client(hwnd)
-                        && foreground() == hwnd as isize
-                    {
-                        return Outcome::Accepted;
-                    }
-                    break;
-                }
+            // The user may have switched away while UI Automation was blocked.
+            if !self.pending(Instant::now(), stop) || !is_client(hwnd) {
+                break;
+            }
+            match self.resolve(query).with_foreground(foreground(), target) {
+                Verification::Confirmed => return Outcome::Accepted,
                 Verification::Rejected => break,
                 Verification::Pending => thread::sleep(Duration::from_millis(240)),
             }
@@ -462,6 +477,17 @@ unsafe fn verify_or_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_foreground_gap_needs_a_fresh_match_and_another_window_stops_verification() {
+        use Verification::*;
+        assert_eq!(Confirmed.with_foreground(0, 2), Pending);
+        assert_eq!(Pending.with_foreground(2, 2), Pending);
+        assert_eq!(Confirmed.with_foreground(2, 2), Confirmed);
+        assert_eq!(Rejected.with_foreground(0, 2), Rejected);
+        assert_eq!(Pending.with_foreground(3, 2), Rejected);
+        assert_eq!(Confirmed.with_foreground(3, 2), Rejected);
+    }
 
     #[test]
     fn only_cold_start_retries_query_errors_and_never_retries_a_rejection() {
