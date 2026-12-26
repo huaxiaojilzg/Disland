@@ -10,18 +10,18 @@ Disland 把本机 Codex 任务放在 Windows 屏幕顶边。蓝点表示进行�
 
 上图和各视图截图使用[离线演示](./docs/design/cat-island/index.html)中的模拟任务，已选择显示标题。下载源码后用浏览器打开该页面，即可试用拉绳、同一会话再次运行、阅读标记、隐私设置和语言切换。
 
-> **版本提示**　本文介绍 0.4.0 候选版。0.3.0 加入 Windows 通知，0.4.0 加入系统状态。两个版本均在等待签名和正式验收，公开版 v0.2.7 尚无这些功能，也不支持标题遮挡和双语切换。可先试用[离线演示](./docs/design/cat-island/index.html)。
+> **v0.4.0 · Windows x64 兼容版**　新增[截图、标注与贴图](#截图与贴图)、[系统状态提醒](./docs/design/cat-island/system.png)、中英文切换和任务标题隐私设置。本版未签名，不包含 Windows 应用身份包。部分系统只能定时同步通知，或无法读取通知。任务、截图和系统状态提醒可独立使用。
 
 ## 安装与启动
 
-1. 在 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest) 的 **Assets** 下载以 `-windows-x64-setup.exe` 结尾的安装程序和同版 `SHA256SUMS.txt`。v0.2.7 未做代码签名，Windows 可能提示发布者未知。可在下载目录用 PowerShell 计算 SHA-256，与校验文件中的值比对。
-2. 如果已有 Disland 在运行，先从托盘退出。双击安装程序，按向导完成安装。默认安装到 `%LOCALAPPDATA%\Programs\Disland`，创建开始菜单入口，桌面快捷方式可选。无需管理员权限。若缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)，请先安装常青版运行时再重试。
+1. 在 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest) 的 **Assets** 下载以 `-windows-x64-setup.exe` 结尾的安装程序和同版 `SHA256SUMS.txt`。v0.4.0 未做代码签名，Windows 可能提示发布者未知。可在下载目录用 PowerShell 计算 SHA-256，与校验文件中的值比对。
+2. 如果已有 Disland 在运行，先保存需要保留的贴图，再从托盘退出。双击安装程序，按向导完成安装。默认安装到 `%LOCALAPPDATA%\Programs\Disland`，创建开始菜单入口，桌面快捷方式可选。无需管理员权限。若缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)，请先安装常青版运行时再重试。
 3. 从开始菜单启动 Disland，用同一 Windows 账户打开 Codex。无需 API 密钥或 Node.js。首次展开时选「仅显示数量」「显示标题」或「体验示例」。升级后若旧配置没有标题偏好，也需重新选择。首次连接前已结束的任务默认已读，可在「更多 → 全部」查看。
 
-以 v0.2.7 安装包为例，其他版本请替换文件名中的版本号。
+在下载目录中运行以下命令，确认输出与 `SHA256SUMS.txt` 中的校验值一致。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Disland-0.4.0-windows-x64-setup.exe
 ```
 
 **升级与卸载**　退出后运行新安装包即可升级。要卸载，请打开 Windows「设置 → 应用」，找到 Disland 并选择「卸载」。升级和卸载均保留本地偏好、阅读记录和 WebView2 数据。回退时先卸载新版，再安装旧版。使用免安装版时也请先退出旧进程。
@@ -60,7 +60,7 @@ Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
 
 ## 截图与贴图
 
-这项功能随当前分支源码提供，公开版 v0.2.7 尚未包含。可直接运行[本地构建](#从源码构建)的 EXE，无需连接 Codex 或开启通知。离线演示只模拟设置。可查看[截图设置](./docs/design/cat-island/capture.png)、[标注示例](./docs/design/cat-island/capture-editor.png)和[贴图工具栏](./docs/design/cat-island/capture-pin.png)。
+从 v0.4.0 开始，安装后即可截图、标注和固定贴图，无需连接 Codex 或开启通知。离线演示只模拟设置。可查看[截图设置](./docs/design/cat-island/capture.png)、[标注示例](./docs/design/cat-island/capture-editor.png)和[贴图工具栏](./docs/design/cat-island/capture-pin.png)。
 
 1. 右键托盘图标或岛内空白处，打开「截图与贴图」，选「区域或窗口截图」或「截取当前屏幕」。速览有空间时也会显示截图按钮。当前屏幕按触发时的鼠标位置确定。
 2. 拖动框选，或单击高亮窗口。可以跨屏框选。截取的是当时屏幕上可见的像素，遮挡物也会入图。编辑时选区外始终保留半透明遮罩。拖动边框或八个控制点可以调整范围。方向键微调 1 像素，配合 Shift 移动 10 像素。
@@ -125,6 +125,8 @@ Disland 每两秒检查一次本机普通会话，仅从 `session_index.jsonl` �
 
 ## Windows 通知
 
+> **兼容版说明**　v0.4.0 安装包不注册 Windows 应用身份。若系统提示无法接入，仍可使用任务、截图和系统状态提醒。以下步骤适用于能够获得通知访问权限的环境。
+
 ![两条模拟消息合并成一条提醒](./docs/design/cat-island/alert.png)
 
 1. 展开速览，点「通知」进入[通知中心](./docs/design/cat-island/inbox.png)。也可以从齿轮进入「Windows 通知」。
@@ -172,7 +174,7 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1
 pwsh -NoProfile -File .\scripts\test-installer.ps1
 ```
 
-[打包脚本](./scripts/build-installer.ps1)构建静态链接 VC 运行库的 x64 程序，再调用 [Inno Setup](./scripts/disland.iss)。三个模式使用不同的输出目录，每个目录按版本保存安装包和 `SHA256SUMS.txt`。本地模式均不得用于正式发布。
+[打包脚本](./scripts/build-installer.ps1)构建静态链接 VC 运行库的 x64 程序，再调用 [Inno Setup](./scripts/disland.iss)。三个模式使用不同的输出目录，每个目录按版本保存安装包和 `SHA256SUMS.txt`。本地模式仅用于验证。v0.4.0 是一次性例外，经维护者确认，使用 `Local` 构建并发布不含身份包的未签名兼容版。后续版本仍须使用 `Signed`。
 
 | 模式 | 目录 | 用途 |
 | --- | --- | --- |
@@ -188,7 +190,7 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode Signed -SigningThumbpr
 pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode Signed
 ```
 
-正式包使用 [Windows 外部位置打包](https://learn.microsoft.com/zh-cn/windows/apps/dev-tools/winapp-cli/guides/sparse)，由 [身份包构建脚本](./scripts/build-identity.ps1) 生成并嵌入匹配的标识。[注册脚本](./scripts/identity.ps1) 通过系统自带的 Windows PowerShell 为当前用户注册、升级或注销。`disland.exe --check-identity` 返回 0 表示进程具有 Disland 包身份，返回 1 表示缺少身份。此检查不会启动窗口、读取通知或请求权限。正式发布须从确认后的 `release` 提交重建、复测，仅上传 `target\signed\<版本>` 下经过验证的安装包和校验文件。
+签名包使用 [Windows 外部位置打包](https://learn.microsoft.com/zh-cn/windows/apps/dev-tools/winapp-cli/guides/sparse)，由 [身份包构建脚本](./scripts/build-identity.ps1) 生成并嵌入匹配的标识。[注册脚本](./scripts/identity.ps1) 通过系统自带的 Windows PowerShell 为当前用户注册、升级或注销。`disland.exe --check-identity` 返回 0 表示进程具有 Disland 包身份，返回 1 表示缺少身份。此检查不会启动窗口、读取通知或请求权限。所有发布均须从确认后的 `release` 提交重建、复测。签名版仅上传 `target\signed\<版本>` 下经过验证的安装包和校验文件。
 
 [安装测试](./scripts/test-installer.ps1)需使用未安装 Disland 的测试账户，会临时写入当前用户的开始菜单和 Windows 卸载列表。检测到现有安装或同名快捷方式时会停止。它会验证校验值、中文安装、英文重复安装、快捷方式、只读诊断、卸载和配置保留。手动验证升级时，先安装前一版本，再退出并运行新安装包，确认版本和阅读状态。
 
