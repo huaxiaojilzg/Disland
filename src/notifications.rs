@@ -69,6 +69,7 @@ pub struct Item {
     pub at: i64,
     pub title: String,
     pub body: String,
+    pub version: u64,
     pub unread: bool,
 }
 
@@ -76,6 +77,8 @@ pub struct Item {
 pub struct Inbox {
     pub sources: BTreeMap<String, Source>,
     pub items: Vec<Item>,
+    #[serde(skip)]
+    generation: u64,
 }
 
 impl Inbox {
@@ -83,14 +86,23 @@ impl Inbox {
     /// Preserve read state only for the same sender, system id and creation time.
     /// A new subscription or recovery never replays old messages.
     pub fn sync(&mut self, mut next: Self, baseline: bool) -> Vec<String> {
-        let previous: BTreeMap<_, _> = self.items.iter().map(|n| (&n.key, n.unread)).collect();
+        let previous: BTreeMap<_, _> = self.items.iter().map(|n| (&n.key, n)).collect();
+        next.generation = self.generation + 1;
         next.items
             .sort_unstable_by(|a, b| b.at.cmp(&a.at).then_with(|| b.key.cmp(&a.key)));
         next.items.dedup_by(|a, b| a.key == b.key);
         let mut arrivals = Vec::new();
         for row in &mut next.items {
+            // A toast can change in place. Bind confirmation to the text that
+            // was displayed without echoing private text over the IPC channel.
+            row.version = next.generation;
             row.unread = match previous.get(&row.key) {
-                Some(&unread) => unread,
+                Some(old) => {
+                    if old.title == row.title && old.body == row.body {
+                        row.version = old.version;
+                    }
+                    old.unread
+                }
                 None if baseline => false,
                 None => {
                     arrivals.push(row.key.clone());
@@ -147,10 +159,29 @@ mod tests {
                     at: 0,
                     title: "sample".into(),
                     body: "message".into(),
+                    version: 0,
                     unread: true,
                 })
                 .collect(),
+            ..Inbox::default()
         }
+    }
+
+    #[test]
+    fn confirmation_versions_follow_text_even_when_rows_reorder() {
+        let mut inbox = Inbox::default();
+        inbox.sync(sample(&["a"]), true);
+        let first = inbox.items[0].version;
+        inbox.sync(sample(&["b", "a"]), false);
+        assert_eq!(inbox.items[1].version, first);
+        let mut next = sample(&["a"]);
+        next.items[0].body.push_str(" updated");
+        inbox.sync(next, false);
+        assert_ne!(inbox.items[0].version, first);
+        assert!(!inbox.items[0].unread);
+        inbox.sync(Inbox::default(), false);
+        inbox.sync(sample(&["a"]), false);
+        assert_ne!(inbox.items[0].version, first);
     }
 
     #[test]

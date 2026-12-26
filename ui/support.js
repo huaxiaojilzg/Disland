@@ -21,14 +21,21 @@ function connection() {
 }
 
 function issueText() {
-  return [connection(), board.storage && copy.saveFailed].filter(Boolean).join(' · ');
+  const source = board.health === 'offline' ?
+    (board.tasks.length ? product.lastTasks : product.checkSource) : connection();
+  return [source, board.storage && copy.saveFailed].filter(Boolean).join(' · ');
 }
 
 function warningBar() {
   const issue = issueText();
   if (!issue) return '';
-  const last = board.lastSync ? ' · '+copy.lastSync+' '+new Date(board.lastSync).toLocaleTimeString(board.locale) : '';
-  return `<div class="issue" role="status"><span>${issue}${last}</span>
+  const synced = board.lastSync && new Date(board.lastSync);
+  const stamp = synced && (synced.toDateString()===new Date().toDateString() ?
+    synced.toLocaleTimeString(board.locale) : synced.toLocaleString(board.locale));
+  const stale = board.health === 'offline' && board.tasks.length;
+  const last = stamp ? ' · '+(stale ? '' : copy.lastSync+' ')+stamp : '';
+  const help = board.health === 'offline' ? `<small>${product.offlineHelp}</small>` : '';
+  return `<div class="issue" role="status"><span>${issue}${last}${help}</span>
     <button class="chip" data-action="diagnose">${product.diagnose}</button>
     <button class="chip" data-action="refresh">${copy.retry}</button></div>`;
 }
@@ -55,8 +62,14 @@ function introView() {
 }
 
 function emptyView() {
-  const help = board.health === 'offline' ? product.sourceHelp :
-    board.health === 'partial' ? product.partialHelp :
+  if (board.tasks.some(t => t.snoozed)) {
+    return `<section class="support"><strong>${product.snoozedEmpty}</strong><p>${product.snoozedHelp}</p>
+      <div class="actions"><button class="chip primary" data-list="hidden">${product.hiddenTasks}</button></div></section>`;
+  }
+  if (board.health === 'offline') {
+    return `<button class="quiet" data-action="demo">${product.demo}</button>`;
+  }
+  const help = board.health === 'partial' ? product.partialHelp :
     board.tasks.length ? product.historyHelp : product.startHelp;
   return `<section class="support"><strong>${idleText()}</strong><p>${help}</p>
     <div class="actions"><button class="chip" data-action="demo">${product.demo}</button>
@@ -67,15 +80,23 @@ function emptyView() {
 
 function demoView() {
   const state = current().example || 0;
-  const action = [product.simulate,product.sampleResult,product.repeat][state];
-  const kind = ['running','unread','read'][state];
+  const exit = `<button class="chip" data-action="exitDemo">${product.exitDemo}</button>`;
+  if (state === 2) {
+    return `${header(`<span class="brand">${product.demoTitle}</span>`)}
+      <div class="detail"><h2>${product.sampleA}</h2>
+      <span class="inline read">${mark('read')}${copy.phase.completed} · ${copy.status.read}</span>
+      <p>${product.sampleSummary}</p><div class="actions">
+      <button class="chip primary" data-action="simulate">${product.repeat}</button>${exit}</div></div>`;
+  }
+  const action = state===0 ? product.simulate : state===1 ? product.sampleResult : product.repeat;
+  const kind = state===0 ? 'running' : state===1 ? 'unread' : 'read';
   const label = (state ? copy.phase.completed+' · ' : '') + copy.status[kind];
   return `<div class="bar">${icon('paw')} ${product.demoTitle}<span class="stretch"></span>${collapse()}</div>
     <section class="support"><div class="sample-row"><strong>${product.sampleA}</strong><span class="inline ${kind}">${mark(kind)}${label}</span></div>
     <div class="sample-row"><strong>${product.sampleB}</strong><span class="warning">${copy.phase.interrupted} · ${copy.status.read}</span></div>
     <p>${product.demoNote}</p>
     <div class="actions"><button class="chip primary" data-action="simulate">${action}</button>
-    <button class="chip" data-action="exitDemo">${product.exitDemo}</button></div></section>`;
+    ${exit}</div></section>`;
 }
 
 function counters(entries) {

@@ -113,8 +113,9 @@ async function verify(browser, locale) {
   // Use the same asynchronous message path as a user switching languages.
   await demoAction('list');
   await island.locator('[data-filter=unread]').click();
-  const titles = () => island.locator('[data-open] .clip').allTextContents();
+  const titles = () => island.locator('.entry [data-task] .clip').allTextContents();
   const before = await titles();
+  assert.ok(before.length && before.every(Boolean),'Unread tasks must have visible titles');
   await island.locator('[data-action=settings]').click();
   const other = en?'zh-CN':'en';
   const option = island.locator(`[data-language="${other}"]`);
@@ -157,7 +158,9 @@ async function verify(browser, locale) {
   assert.equal(warnings.retry,en?'Retry':'重试');
   assert.equal(warnings.title,en?'Untitled task':'未命名任务');
   assert.equal(warnings.summary,en?'Failed · under 1s':'失败 · 用时 不到 1 秒');
-  assert.ok(warnings.message.includes(en?'Last sync':'上次同步'));
+  assert.ok(warnings.message.includes(en?'Tasks from the last sync':'上次同步的任务'));
+  assert.match(warnings.message,/\d{1,2}:\d{2}/,'Last sync time is visible');
+  assert.doesNotMatch(warnings.message,/CODEX_HOME|sessions/);
   assert.ok(warnings.link.includes(en?'Invalid conversation ID':'会话编号不可用'));
   const overflow = await island.evaluate(el => {
     const failures = [];

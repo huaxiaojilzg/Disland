@@ -21,9 +21,190 @@ async function open(browser, width, height, scale, locale='zh-CN') {
   return page;
 }
 
+// Keep replies under test control so they can arrive after navigation, a
+// privacy change or the user clicking the same row for a second time.
+async function notificationFlows(browser, locale) {
+  const en = locale==='en';
+  const page = await open(browser,740,690,1,locale);
+  const click = selector => page.locator(selector).first().click();
+  const action = name => click('[data-action="'+name+'"]');
+  const body = () => page.locator('#island').innerText();
+  const view = name => page.evaluate(name=>window.disland.rootView(name),name);
+  const push = state => page.evaluate(state=>window.disland.notifications(state),state);
+  const commands = () => page.evaluate(()=>window.requests);
+  const last = async () => (await commands()).at(-1);
+  const shot = name => page.locator('#island').screenshot({path:path.join(output,locale+'-'+name+'.png'),omitBackground:true});
+  const checkHidden = async () => {
+    assert.doesNotMatch(await page.locator('body').innerHTML(),/ONE_PRIVATE|TWO_PRIVATE/);
+    assert.doesNotMatch(await page.locator('#island').ariaSnapshot(),/ONE_PRIVATE|TWO_PRIVATE/);
+  };
+  await page.evaluate(()=>{
+    window.requests = [];
+    window.ipc = {postMessage(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.type==='notification') window.requests.push(msg.command);
+    }};
+  });
+  const prefs = {enabled:false,preview:true,whitelist:false,allowed:[],merge:true,followQuiet:true,seconds:4};
+  const state = {prefs,status:'off',quiet:false,packaged:true,inbox:{items:[],sources:{}},dismissFailed:[],dismissing:[]};
+  await view('notificationSettings');
+  for (const status of ['off','denied','cancelled','unavailable']) {
+    await push({...state,status,packaged:false});
+    assert.match(await body(),en?/Previews are on/:/接入后将显示标题和正文/);
+    assert.equal(await page.locator('[data-notify=preview]').getAttribute('aria-checked'),'true');
+    assert.equal(await page.locator('[data-notify=enable]').count(),1);
+    assert.match(await page.locator('[data-notify=enable]').getAttribute('aria-describedby'),/preview-effect/);
+    assert.ok(await page.locator('.notice-scroll').evaluate(el=>el.scrollHeight<=el.clientHeight+1),
+      locale+' duration controls below the fold with '+status+' and previews enabled');
+  }
+  await shot('reconnect');
+  await click('[data-notify=preview]');
+  assert.deepEqual(await last(),{kind:'preview',on:false});
+  prefs.preview = false;
+  await push(state);
+  assert.match(await body(),en?/will stay hidden/:/接入后将隐藏标题和正文/);
+  await click('[data-notify=enable]');
+  assert.deepEqual(await last(),{kind:'enable'});
+  await push({...state,status:'requesting'});
+  assert.match(await body(),en?/Waiting for Windows/:/等待 Windows 授权/);
+  assert.equal(await page.locator('[data-notify=enable],[data-notify=disable]').count(),0);
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.notify),'cancelRequest');
+  await shot('awaiting');
+  await click('[data-notify=cancelRequest]');
+  assert.deepEqual(await last(),{kind:'cancelRequest'});
+  await push({...state,status:'cancelled'});
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.notify),'enable');
+
+  prefs.enabled = prefs.whitelist = true;
+  state.status = 'live';
+  await push(state);
+  await view('notifications');
+  assert.match(await body(),en?/No apps selected/:/尚未选择应用/);
+  await shot('no-apps');
+  await action('senders');
+  assert.equal(await page.locator('[data-mode=selected]').getAttribute('aria-pressed'),'true');
+  await action('back');
+  prefs.allowed = ['previous-app'];
+  await push(state);
+  assert.match(await body(),en?/No notifications/:/暂无通知/);
+  assert.equal(await page.locator('[data-action=senders]').count(),0);
+  prefs.allowed = [];
+  await push({...state,status:'interrupted'});
+  assert.equal(await page.locator('[data-action=senders]').count(),0);
+  assert.match(await body(),en?/Notifications unavailable/:/通知暂不可用/);
+
+  const at = new Date(2026,11,22,10,30,17).getTime();
+  const row = {key:'A',at,source:'app',title:'',body:'',unread:true,version:3};
+  prefs.whitelist = false;
+  state.inbox = {items:[row,{...row,key:'B',at:at-1000}],sources:{app:{name:'QA',on:true}}};
+  await push(state);
+  await click('[data-group]');
+  const times = await page.locator('.notice-row time').allTextContents();
+  assert.equal(new Set(times).size,2);
+  await click('[data-notice=A]');
+  assert.equal((await commands()).filter(c=>c.kind==='read').length,0);
+  assert.equal(await page.locator('[data-action=confirmDismiss]').count(),0);
+  await shot('hidden-detail');
+  await action('inspect');
+  const old = await last();
+  assert.equal(old.kind,'inspect');
+  await action('back');
+  assert.equal((await last()).kind,'conceal');
+  await click('[data-notice=A]');
+  await action('inspect');
+  const now = await last();
+  assert.notEqual(now.request,old.request);
+  const reply = (request,key='A',title='ONE_PRIVATE',body='QA <button>') =>
+    page.evaluate(one=>window.disland.inspected(one),{request,key,title,body});
+  await reply(old.request);
+  await reply(now.request,'B','TWO_PRIVATE');
+  await checkHidden();
+  assert.equal((await commands()).filter(c=>c.kind==='read').length,0);
+  await reply(now.request);
+  assert.match(await body(),/ONE_PRIVATE/);
+  assert.doesNotMatch(await body(),/TWO_PRIVATE/);
+  assert.equal(await page.locator('.detail p button').count(),0);
+  assert.deepEqual(await last(),{kind:'read',key:'A'});
+  row.unread = false;
+  await push(state);
+  await action('confirmDismiss');
+  await shot('one-confirm');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('[data-action=dismiss]').count(),0);
+  assert.match(await body(),/ONE_PRIVATE/);
+  await action('confirmDismiss');
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await checkHidden();
+  assert.equal(await page.locator('[data-action=dismiss],[data-action=confirmDismiss]').count(),0);
+  await action('inspect');
+  const inspect = await last();
+  await reply(inspect.request);
+  await action('confirmDismiss');
+  await action('dismiss');
+  assert.deepEqual(await last(),{kind:'dismiss',key:'A',version:3,request:inspect.request});
+  state.dismissing = ['A'];
+  await push(state);
+  assert.equal(await page.locator('[data-action=confirmDismiss]').count(),0);
+  await action('back');
+  await checkHidden();
+  await click('[data-notice=B]');
+  state.dismissing = [];
+  state.dismissFailed = ['A'];
+  await push(state);
+  assert.equal(await page.locator('.notice-detail .warning').count(),0);
+  await action('inspect');
+  await reply((await last()).request,'B','','');
+  assert.match(await body(),en?/No text to verify/:/没有可核对的文字/);
+  assert.equal(await page.locator('[data-action=confirmDismiss]').count(),0);
+  assert.equal((await commands()).filter(c=>c.kind==='read' && c.key==='B').length,0);
+  await action('readNotice');
+  assert.deepEqual(await last(),{kind:'read',key:'B'});
+  await action('back');
+  assert.match(await page.locator('[data-notice=A]').innerText(),en?/Removal failed/:/删除失败/);
+  assert.equal(await page.locator('[data-notice=B] .warning').count(),0);
+  await click('[data-notice=A]');
+  assert.match(await body(),en?/Could not remove this notification/:/这条通知未能删除/);
+  await action('inspect');
+  await reply((await last()).request);
+  await page.evaluate(()=>window.disland.silence());
+  await checkHidden();
+  prefs.preview = true;
+  row.title = 'ONE_PRIVATE';
+  await push(state);
+  await action('confirmDismiss');
+  row.title = 'Message updated';
+  await push(state);
+  assert.equal(await page.locator('[data-action=dismiss]').count(),0,'changes must cancel confirmation');
+  await action('confirmDismiss');
+  prefs.preview = false;
+  row.title = '';
+  await push(state);
+  await checkHidden();
+  assert.equal(await page.locator('[data-action=dismiss],[data-action=confirmDismiss]').count(),0);
+  await page.evaluate(()=>window.disland.setArea(280,380));
+  await action('inspect');
+  await reply((await last()).request,'A','ONE_PRIVATE'.repeat(10),'A'.repeat(420));
+  await action('confirmDismiss');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'cancelDismiss');
+  assert.ok(await page.locator('.notice-detail').evaluate(el=>{
+    const box = el.getBoundingClientRect();
+    const buttons = el.querySelector('.actions').getBoundingClientRect();
+    return el.scrollWidth<=el.clientWidth+1 && buttons.bottom<=box.bottom+1 && buttons.top>=box.top-1;
+  }),'long message must keep both confirmation choices reachable');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-action=dismiss]').count(),0);
+  await action('notificationSettings');
+  await checkHidden();
+  await action('back');
+  await checkHidden();
+  assert.equal(await page.locator('[data-action=inspect]').count(),1);
+  await page.close();
+}
+
 async function run(browser,locale) {
   const en = locale==='en';
   fs.mkdirSync(output,{recursive:true});
+  await notificationFlows(browser,locale);
   const page = await open(browser,1120,720,1,locale);
   await page.addStyleTag({content:'html {height:100%; background:linear-gradient(145deg,#8681cc,#cbc3f5 65%,#f4dddf)}'});
   const click = selector => page.locator(selector).first().click();
@@ -68,7 +249,13 @@ async function run(browser,locale) {
   await click('[data-group]');
   assert.equal(await page.locator('.notice-row').count(),4);
   await click('[data-notice]');
-  assert.match(await page.locator('.detail').innerText(),en?/Content hidden/:/内容已隐藏/);
+  assert.match(await page.locator('.detail').innerText(),en?/Other previews stay hidden/:/内容已隐藏/);
+  assert.equal(await page.locator('[data-action=confirmDismiss]').count(),0);
+  assert.equal(await page.evaluate(()=>notificationCount()),4);
+  await click('[data-action=inspect]');
+  assert.match(await page.locator('.detail').innerText(),en?/Alex/:/小林/);
+  assert.equal(await page.evaluate(()=>notices.prefs.preview),false);
+  assert.equal(await page.evaluate(()=>notificationCount()),3);
   await click('[data-action=confirmDismiss]');
   await click('[data-action=cancelDismiss]');
   await click('[data-action=back]');
@@ -94,7 +281,7 @@ async function run(browser,locale) {
   await click('[data-notice]');
   await click('[data-action=confirmDismiss]');
   await click('[data-action=dismiss]');
-  assert.match(await page.locator('#content').innerText(),en?/removed/:/已移除/);
+  assert.match(await page.locator('#content').innerText(),en?/Removed from Windows/:/已从 Windows 通知中心删除/);
   await click('[data-action=back]');
   await click('[data-action=compact]');
   await page.evaluate(() => {
@@ -114,13 +301,15 @@ async function run(browser,locale) {
   await click('[data-system=all]');
   assert.equal(await page.locator('[data-system][aria-checked=true]').count(),8);
   assert.match(await page.locator('#hint-volume').innerText(),/64%/);
+  assert.equal(await page.locator('[data-system=microphone]').getAttribute('aria-label'),en?'Microphone mute alerts':'麦克风静音提醒');
+  assert.equal(await page.locator('#hint-microphone').innerText(),en?'Now · Unmuted':'当前未静音');
   await click('[data-system=microphone]');
   assert.equal(await page.locator('[data-system=microphone]').getAttribute('aria-checked'),'false');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.system),'microphone');
   assert.equal(await page.evaluate(()=>{
     const focused = document.activeElement;
     window.disland.system(systemPrefs,{...readings,volume:{percent:41,muted:false}},[{kind:'volume'}]);
-    return focused===document.activeElement && document.querySelector('#hint-volume').textContent==='41%';
+    return focused===document.activeElement && document.querySelector('#hint-volume').textContent.endsWith('41%');
   }),true);
   await save('system');
   for (const [state,expected] of [

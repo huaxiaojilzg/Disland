@@ -77,6 +77,17 @@ function Wait-Island([scriptblock]$Query, [string]$Message) {
     throw "Timeout waiting for $Message (window $size, focused=$focused, controls=$view)"
 }
 
+function Read-TestProfile {
+    # Do not block an atomic rename when polling an in-flight preference save.
+    $stream = [IO.File]::Open($state, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+        $reader = [IO.StreamReader]::new($stream)
+        try { $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function New-TestSessions {
     New-Item -ItemType Directory -Path $logs, $dataDir | Out-Null
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -340,6 +351,21 @@ function Test-TrayPrivacy {
     $private = Wait-Preview '未读 1'
     Assert-Island (!$private.Current.Name.Contains('优化搜索体验')) 'Tray command left a title visible'
     Save-TestImage 'tray-hide'
+    Invoke-Button '展开任务速览'
+    Invoke-Button '查看未读任务，1 项'
+    $unread = Wait-Island {
+        Get-IslandButtons | Where-Object { $_.Current.Name -match '^查看详情，未读，已完成，任务 \d+$' }
+    } 'anonymous unread task'
+    $label = $unread.Current.Name
+    $number = ($label -split '，')[-1]
+    Invoke-Button $label
+    $null = Wait-Button '标为未读'
+    $null = Wait-Island { Get-IslandText ('^' + [regex]::Escape($number) + '$') } 'same anonymous detail after read'
+    Save-TestImage 'anonymous-read'
+    Invoke-Button '返回'
+    $null = Wait-Button '未读 0'
+    Invoke-Button '全部 6'
+    $null = Wait-Button "查看详情，已读，已完成，$number"
 }
 
 function Test-StartupMessage([string]$Folder,[string]$Reason) {
@@ -398,7 +424,7 @@ function Test-ProductFlows {
         $app = Start-TestIsland
         $window = Wait-Island { Get-TestWindow } 'first launch'
         Set-TestLanguage
-        $null = Wait-Preview '未找到会话目录'
+        $null = Wait-Preview '暂时无法同步 Codex 任务'
         Invoke-Button '展开任务速览'
         $null = Wait-Button '仅显示数量'
         Save-TestImage 'privacy-intro'
@@ -407,6 +433,16 @@ function Test-ProductFlows {
         Invoke-Button '模拟完成'
         $null = Wait-Button '查看示例结果'
         Save-TestImage 'sample'
+        Invoke-Button '查看示例结果'
+        $null = Wait-Island { Get-IslandText '周报已整理完成' } 'sample detail'
+        Invoke-Button '返回'
+        Invoke-Button '退出示例'
+        Invoke-Button '诊断'
+        Invoke-Button '体验示例'
+        Invoke-Button '退出示例'
+        $null = Wait-Button '预览诊断摘要'
+        Invoke-Button '返回'
+        Invoke-Button '体验示例'
         New-Item -ItemType Directory -Path $sessions | Out-Null
         Start-Sleep -Milliseconds 2300
         $afterDemo = if (Test-Path -LiteralPath $state) { [IO.File]::ReadAllText($state) }
@@ -448,18 +484,27 @@ function Test-ProductFlows {
         $null = Wait-Button '从速览暂时隐藏'
         Save-TestImage 'pending'
         Invoke-Button '从速览暂时隐藏'
+        $null = Wait-Button '恢复速览'
+        Invoke-Button '返回'
+        Invoke-Button '查看已隐藏任务'
+        Invoke-Button "查看详情，待确认 · 已隐藏，$sample"
         Invoke-Button '恢复速览'
         $null = Wait-Button '从速览暂时隐藏'
+        Invoke-Button '返回'
+        Invoke-Button '返回'
+        Invoke-Button "查看详情，待确认，$sample"
         @{type='event_msg';payload=@{type='task_failed';turn_id='a';completed_at=$at+2}} |
             ConvertTo-Json -Compress | Add-Content -LiteralPath $log -Encoding utf8
         $null = Wait-Button '标为已读'
         Invoke-Button '返回'
         $null = Wait-Button "在 Codex 打开，未读，失败，$sample"
         Save-TestImage 'failure'
-        Invoke-Button '更多'
+        Invoke-Button '1 项失败'
+        $null = Wait-Button '未读 1'
         Invoke-Button "查看详情，未读，失败，$sample"
         $null = Wait-Button '标为未读'
         Invoke-Button '返回'
+        Invoke-Button '全部 1'
         $null = Wait-Button "查看详情，已读，失败，$sample"
         Stop-TestIsland
         $backups = Join-Path $dataDir 'backups'
@@ -471,7 +516,7 @@ function Test-ProductFlows {
         $app = Start-TestIsland
         $window = Wait-Island { Get-TestWindow } 'damaged restart'
         Set-TestLanguage
-        $null = Wait-Preview '未找到会话目录 · 本地状态未保存'
+        $null = Wait-Preview '暂时无法同步 Codex 任务 · 本地状态未保存'
         Invoke-Button '展开任务速览'
         Invoke-Button '诊断'
         $null = Wait-Button '预览诊断摘要'
@@ -491,11 +536,15 @@ function Test-ProductFlows {
         Invoke-Button '备份并重置'
         Invoke-Button '确认重置'
         $copy = Join-Path $backups 'state-2.json'
-        $null = Wait-Island { (Test-Path -LiteralPath $copy) -and [IO.File]::ReadAllText($state) -ne $damaged } 'backup and reset'
+        # Wait for the visible receipt before reading the profile. A PowerShell
+        # reader can deny delete sharing while Rust atomically replaces it.
+        $null = Wait-Island { Get-IslandText '^已重置' } 'reset receipt'
+        Assert-Island ((Test-Path -LiteralPath $copy) -and [IO.File]::ReadAllText($state) -ne $damaged) 'Backup and reset did not finish'
         Assert-Island ([IO.File]::ReadAllText($copy) -eq $damaged) 'Original was not preserved exactly'
         Invoke-Button '还原备份'
         Invoke-Button '确认还原'
-        $null = Wait-Island { (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).marks.'private-demo/a' -eq $true } 'restore last valid backup'
+        $null = Wait-Island { Get-IslandText '^已还原最近可用的备份' } 'restore receipt'
+        Assert-Island ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).marks.'private-demo/a' -eq $true) 'Missing read marker after restore'
         Stop-TestIsland
         Assert-Island ((Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).show_titles -eq $false) 'Restore exposed titles'
         Write-Output 'PASS: first launch, sample isolation, privacy, pending, failure, read state, diagnostics, cancellation, backup and recovery'
@@ -561,13 +610,13 @@ function Test-LiveSignals {
     $pattern = $doc.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
     $readings = Wait-Island {
         $lines = $pattern.DocumentRange.GetText(600) -split '\r?\n'
-        if ($lines -contains '全部关闭' -and $lines -notcontains '正在读取状态' -and $lines -contains 'USB 设备') {
+        if ($lines -contains '全部关闭' -and $lines -notcontains '正在读取状态' -and $lines -contains 'USB 设备提醒') {
             $lines
         }
     } 'system status'
-    foreach ($label in '输出音量','麦克风静音','电源连接','低电量','网络连接','蓝牙音频','USB 设备') {
+    foreach ($label in '输出音量提醒','麦克风静音提醒','电源连接提醒','低电量提醒','网络连接提醒','蓝牙音频提醒','USB 设备提醒') {
         $i = [array]::IndexOf($readings,$label)
-        Assert-Island ($i -ge 0 -and $readings[$i+1]) "Missing $label description"
+        Assert-Island ($i -ge 0 -and $readings[$i+1].StartsWith('当前')) "Missing $label reading"
         Write-Output "$label available=$($readings[$i+1] -ne '当前不可用')"
     }
     Save-TestImage 'live-system'
@@ -595,11 +644,31 @@ function Test-LiveSignals {
         Invoke-Button '展开任务速览'
         Invoke-Button '通知中心'
         $null = Wait-Button '全部已读'
-        $null = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'private test notification'
+        $testRow = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'private test notification'
         Save-TestImage 'live-notification'
-        Invoke-Button '全部已读'
+        Invoke-Button $testRow.Current.Name
+        $null = Wait-Button '只查看这一条'
+        Assert-Island (!(Get-IslandButtons | Where-Object { $_.Current.Name -eq '从 Windows 删除' })) 'Unverified removal offered'
+        $null = Wait-Button '标为已读'
+        Invoke-Button '只查看这一条'
+        $null = Wait-Island { Get-IslandText '^Local notification check$' } 'one-off preview of test toast'
+        Invoke-Button '从 Windows 删除'
+        Invoke-Button '取消'
+        Invoke-Button '隐藏内容'
+        $null = Wait-Button '只查看这一条'
+        Assert-Island (!(Get-IslandText '^Local notification check$')) 'Temporary text survived concealment'
+        Invoke-Button '返回'
         $null = Wait-Island { !(Get-IslandButtons | Where-Object { $_.Current.Name -eq '全部已读' }) } 'unread count cleared'
         $null = Wait-Button '刷新通知'
+        $testRow = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'test notification still private'
+        Invoke-Button $testRow.Current.Name
+        Invoke-Button '只查看这一条'
+        $null = Wait-Island { Get-IslandText '^Local notification check$' } 'verify test toast before removal'
+        Invoke-Button '从 Windows 删除'
+        Invoke-Button '确认删除'
+        $null = Wait-Island { Get-IslandText '^已从 Windows 通知中心删除$' } 'test removal receipt'
+        Invoke-Button '返回'
+        $null = Wait-Island { Get-IslandText '^暂无通知$' } 'test toast removed by Disland'
     } finally {
         try { Invoke-TestToast $id 'remove' }
         finally {
@@ -642,7 +711,7 @@ try {
     # Only change a local preference. Never prompt for or read real notifications.
     Invoke-Button '6 秒'
     $null = Wait-Island {
-        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).notifications
+        $options = (Read-TestProfile).notifications
         $options.seconds -eq 6 -and !$options.enabled -and !$options.preview
     } 'notification preference, disabled and private'
     Save-TestImage 'notification-settings'
@@ -661,12 +730,12 @@ try {
     # changes, recording, notification consent or device operations.
     Invoke-Button '全部开启'
     $null = Wait-Island {
-        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).system
+        $options = (Read-TestProfile).system
         $options.volume -and $options.microphone -and $options.usb -and $options.network
     } 'system preference persistence'
     Invoke-Button '全部关闭'
     $null = Wait-Island {
-        $options = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+        $options = Read-TestProfile
         $options.system.followQuiet -and !$options.system.volume -and !$options.system.usb -and
             !$options.system.network -and !$options.system.bluetooth -and !$options.notifications.enabled
     } 'release system subscriptions'
@@ -759,19 +828,19 @@ try {
     Invoke-Button '标为未读'
     $null = Wait-Button '标为已读'
     Invoke-Button '收起'
-    $null = Wait-Preview '未读，已完成，优化搜索体验'
+    $null = Wait-Preview '保留未读，已完成，优化搜索体验'
     Stop-TestIsland
 
     $app = Start-TestIsland
     $window = Wait-Island { Get-TestWindow } 'restart'
-    $null = Wait-Preview '未读，已完成，优化搜索体验'
+    $null = Wait-Preview '保留未读，已完成，优化搜索体验'
     Invoke-Button '展开任务速览'
     $null = Wait-Button '收起'
     Invoke-Button '更多'
     $null = Wait-Button '在 Codex 打开，已读，已完成，修复登录超时'
     $null = Wait-Button '未读 2'
     $null = Wait-Button '进行中 2'
-    Invoke-Button '查看详情，未读，已完成，优化搜索体验'
+    Invoke-Button '查看详情，保留未读，已完成，优化搜索体验'
     $null = Wait-Button '标为已读'
     Save-TestImage 'kept'
     Invoke-Button '收起'
@@ -814,7 +883,7 @@ try {
     $null = Wait-Button '标为未读'
     Invoke-Button '返回'
     $null = Wait-Button '未读 2'
-    Invoke-Button '查看详情，未读，历史轮次，已完成，优化搜索体验'
+    Invoke-Button '查看详情，保留未读，历史轮次，已完成，优化搜索体验'
     $null = Wait-Button '标为已读'
     Invoke-Button '标为已读'
     $null = Wait-Button '未读 1'

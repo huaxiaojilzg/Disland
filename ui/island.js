@@ -52,6 +52,9 @@ const screens = [{view:'compact'}];
 const current = () => screens.at(-1);
 let board = null;
 let byId = new Map();
+// The same turn keeps its anonymous number through reads, sorting, demo
+// snapshots and temporary removal. Never persist names or reuse a number.
+const taskNumbers = new Map();
 let pending = null;
 let slots = 3;
 let lastSize = '';
@@ -147,8 +150,9 @@ function setBoard(next) {
     if (!greeting.hidden) updateGreeting();
   }
   board = next;
-  byId = new Map(next.tasks.map((t,i) => {
-    t.number = i + 1;
+  byId = new Map(next.tasks.map(t => {
+    if (!taskNumbers.has(t.id)) taskNumbers.set(t.id, taskNumbers.size + 1);
+    t.number = taskNumbers.get(t.id);
     if (!visibleTitles()) t.title = '';
     return [t.id,t];
   }));
@@ -165,7 +169,8 @@ const time = t => `<time data-clock="${t.id}">${formatTime(t)}</time>`;
 const visibleTitles = () => board.showTitles === true || revealing;
 const terminal = t => t.kind === 'unread' || t.kind === 'read';
 const warningResult = t => ['failed','interrupted'].includes(t.phase);
-const result = t => terminal(t) ? copy.phase[t.phase]+' · '+copy.status[t.kind] : copy.status[t.kind];
+const readState = t => t.keptUnread ? product.kept : copy.status[t.kind];
+const result = t => terminal(t) ? copy.phase[t.phase]+' · '+readState(t) : copy.status[t.kind];
 const titleOf = t => visibleTitles() ? taskTitle(t) : product.task+' '+t.number;
 const noteOf = t => t.kind !== 'pending' ? taskSummary(t,copy) :
   t.phase === 'unknown' ? product.unknown : product.stale;
@@ -182,10 +187,33 @@ function meta(t) {
 function taskButton(t, action, content) {
   const title = escapeText(titleOf(t));
   const hint = action === 'open' ? copy.open : copy.details;
-  const label = [hint,copy.status[t.kind],t.previous && copy.previous,
+  const label = [hint,t.snoozed ? product.snoozed : readState(t),t.previous && copy.previous,
     terminal(t) && copy.phase[t.phase],title].filter(Boolean).join(copy.comma);
   return `<button data-${action}="${t.id}" title="${hint} · ${title}"
     aria-label="${label}">${content}</button>`;
+}
+
+function openButton(t) {
+  return visibleTitles() ? taskButton(t, 'open',
+    `${icon('launch')}<span class="open-label">${copy.open}</span><span class="open-short">Codex</span>`) : '';
+}
+
+function matchesFilter(t, filter) {
+  if (filter === 'hidden') return t.kind === 'pending' && t.snoozed;
+  if (filter === 'failed' || filter === 'interrupted') return t.kind === 'unread' && t.phase === filter;
+  return filter === 'all' || t.kind === filter;
+}
+
+function taskAlerts(shown) {
+  const actions = ['failed','interrupted'].map(phase => {
+    const n = board.tasks.filter(t => matchesFilter(t,phase)).length;
+    return n ? `<button class="warning" data-list="${phase}">
+      ${product.outcome(copy.phase[phase],n)}${icon('arrow')}</button>` : '';
+  }).join('');
+  const hidden = shown.length && board.tasks.some(t => t.snoozed)
+    ? `<button data-list="hidden">${product.hiddenTasks}${icon('arrow')}</button>` : '';
+  if (!actions && !hidden) return '';
+  return `<div class="task-alerts">${actions ? `<span>${copy.status.unread}</span>${actions}` : ''}${hidden}</div>`;
 }
 
 function quickView(compact) {
@@ -207,7 +235,7 @@ function quickView(compact) {
       return n ? copy.phase[phase]+' '+n : '';
     }).filter(Boolean);
     const details = masked ? [totals] : shown.map(t =>
-      copy.status[t.kind]+copy.comma+(terminal(t) ? copy.phase[t.phase]+copy.comma : '')+taskTitle(t));
+      readState(t)+copy.comma+(terminal(t) ? copy.phase[t.phase]+copy.comma : '')+taskTitle(t));
     const summary = [...details,...issues].join(copy.period);
     const n = notificationCount();
     const label = [copy.expand,issueText(),summary || empty,n ? copy.notice.center+' '+n : ''].filter(Boolean).join(copy.comma);
@@ -224,36 +252,39 @@ function quickView(compact) {
   }
   if (board.showTitles == null) return introView();
   const items = shown.map(t => {
-    const title = taskButton(t, 'open', `<span class="clip">${escapeText(titleOf(t))}</span>`);
-    const detail = taskButton(t, 'task', `${meta(t)}<span class="clip muted">${escapeText(noteOf(t))}</span>`);
-    return `<div class="slot">${title}${detail}</div>`;
+    const detail = taskButton(t, 'task', `<span class="slot-title"><span class="clip">${escapeText(titleOf(t))}</span>${icon('arrow')}</span>
+      ${meta(t)}<span class="clip muted">${escapeText(noteOf(t))}</span>`);
+    return `<div class="slot">${detail}${openButton(t)}</div>`;
   }).join('');
   const cards = visibleTitles() && shown.length ? `<div class="columns cards">${items}</div>` : '';
   const privacy = board.showTitles === false && board.tasks.length ?
     `<div class="privacy-line">${revealing ? product.temporary : product.private}${revealButton()}</div>` : '';
   return `<div class="bar">${brand()}
-    <div class="counts">${kinds.map(badge).join('')}</div>
+    <div class="counts">${kinds.map(k => `<button data-list="${k}" aria-label="${product.filterCount(copy.status[k],count(k))}">${badge(k)}</button>`).join('')}</div>
     <span class="stretch"></span>${noticeButton()}${more()}${settings()}${collapse()}
-  </div>${warningBar()}${cards}${privacy}${!shown.length ? emptyView() : ''}`;
+  </div>${warningBar()}${taskAlerts(shown)}${cards}${privacy}${!shown.length ? emptyView() : ''}`;
 }
 
 function listView(filter) {
-  const rows = board.tasks.filter(t => filter === 'all' || t.kind === filter);
-  const tabs = ['all','unread','running',...(count('pending') || filter==='pending' ? ['pending'] : [])].map(kind => {
+  const rows = board.tasks.filter(t => matchesFilter(t,filter));
+  const parent = filter==='hidden' ? 'pending' : ['failed','interrupted'].includes(filter) ? 'unread' : filter;
+  const tabs = ['all','unread','running',...(count('pending') || parent==='pending' ? ['pending'] : [])].map(kind => {
     const label = kind === 'all' ? copy.all+' '+board.tasks.length : badge(kind);
-    return `<button data-filter="${kind}" aria-pressed="${kind === filter}">${label}</button>`;
+    return `<button data-filter="${kind}" aria-pressed="${kind === parent}">${label}</button>`;
   });
+  const refined = parent === filter ? '' : `<div class="task-alerts refined">
+    <span>${filter==='hidden' ? product.hiddenFilter : copy.phase[filter]+' · '+copy.status.unread} ${rows.length}</span>
+    <button data-action="clearFilter" data-parent="${parent}">${product.showAll(copy.status[parent])}${icon('arrow')}</button></div>`;
   const entries = rows.map(t => {
     const value = `${mark(t.kind)}<span class="clip">${t.previous ? copy.history+' · ' : ''}${escapeText(titleOf(t))}</span>`;
-    const title = visibleTitles() ? taskButton(t, 'open', value) : `<span class="anonymous">${value}</span>`;
     const status = t.snoozed ? product.snoozed : result(t);
-    const detail = taskButton(t, 'task', `<span class="status ${warningResult(t)?'warning':t.kind}">${status}</span>
-      ${time(t)}${icon('arrow')}`);
-    return `<div class="entry ${t.kind}-row">${title}${detail}</div>`;
+    const detail = taskButton(t, 'task', `${value}<span class="entry-meta">
+      <span class="status ${warningResult(t)?'warning':t.kind}">${status}</span>${time(t)}</span>${icon('arrow')}`);
+    return `<div class="entry ${t.kind}-row">${detail}${openButton(t)}</div>`;
   });
   const empty = {...copy.empty,all:idleText(),pending:product.emptyPending};
   return `${header(brand(),revealButton()+settings())}<div class="filters" role="group" aria-label="${copy.filter}">${tabs.join('')}</div>
-    ${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${empty[filter]}</div>`}</div>`;
+    ${refined}${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${empty[filter] || product.remaining}</div>`}</div>`;
 }
 
 function settingsView() {
@@ -305,13 +336,14 @@ function detailView(t) {
     ? `<button class="chip launch" data-open="${t.id}">${icon('launch')}${reason ? copy.retryOpen : copy.open}</button>`
     : revealButton();
   return `${header()}${warningBar()}<div class="detail">
-    <h2>${visibleTitles() ? `<button data-open="${t.id}" title="${copy.open}">${title}</button>` : title}</h2>
+    <h2>${title}</h2>
     ${t.kind === 'unread' && !t.keptUnread
       ? `<button class="read-result" data-action="viewed" aria-label="${copy.viewed}">${meta(t)}</button>`
       : meta(t)}
     ${t.keptUnread ? `<div class="kept">${t.previous ? copy.previous + ' · ' : ''}${copy.kept}</div>` : ''}
     <p>${noteOf(t)}</p>${progress}
-    ${reason ? `<p class="link-error" role="alert">${reason}${t.kind === 'unread' ? ' '+product.retained : ''}</p>` : ''}
+    ${reason ? `<p class="link-error" role="alert">${reason}${t.kind === 'unread' ? ' '+product.retained : ''}
+      ${!visibleTitles() && launch ? product.retryHint : ''}</p>` : ''}
     <div class="actions">${launch}${action}</div>
     </div>`;
 }
@@ -402,22 +434,25 @@ function render(focusSelector, animate=false) {
   }
   const scroller = island.querySelector('.entries, .detail, .notice-scroll');
   if (scroller) scroller.scrollTop = screen.scroll || 0;
+  if (animate) island.scrollTop = screen.outerScroll || 0;
   if (focusSelector) {
-    const target = island.querySelector(focusSelector) || island.querySelector('[aria-pressed=true],button');
+    const target = island.querySelector(focusSelector) || island.querySelector('[data-filter][aria-pressed=true]') || island.querySelector('button');
     target?.focus({preventScroll:true});
+    if (target && animate) target.scrollIntoView({block:'nearest'});
   }
   measure();
   syncBreathing();
 }
 
 function rememberPosition() {
+  current().outerScroll = island.scrollTop;
   const scroller = island.querySelector('.entries, .detail, .notice-scroll');
   if (scroller) current().scroll = scroller.scrollTop;
 }
 
 function focusKey() {
   const data = document.activeElement?.dataset;
-  for (const key of ['task','open','filter','action','language','system','sender','mode','notice','notify','duration','group']) {
+  for (const key of ['task','open','filter','list','action','language','system','sender','mode','notice','notify','duration','group']) {
     if (data?.[key]) return `[data-${key}="${CSS.escape(data[key])}"]`;
   }
 }
@@ -437,6 +472,7 @@ function stopReveal() {
 }
 
 function receive(next, completions=0, reveal=false) {
+  let demoFocus;
   const allowed = reveal && requestedReveal && current().view !== 'compact' &&
     next.showTitles === false && !next.demo && !next.titleChangePending && !next.storage;
   if (next.showTitles !== true && !allowed) next.tasks.forEach(t => { t.title = ''; });
@@ -450,7 +486,11 @@ function receive(next, completions=0, reveal=false) {
     endGreeting();
     revealing = requestedReveal = allowed;
     if (board && !board.demo && next.demo && current().view !== 'compact') {
-      screens.splice(0,screens.length,{view:'overview'});
+      rememberPosition();
+      screens.push({view:'overview',sample:true,focus:'[data-action=demo]',example:0});
+      demoFocus = '[data-action=simulate]';
+    } else if (board?.demo && !next.demo && current().sample) {
+      demoFocus = screens.pop().focus;
     }
   }
   if (drag) { pending = next; return; }
@@ -459,7 +499,7 @@ function receive(next, completions=0, reveal=false) {
   const hovering = island.querySelector('.cards .slot:hover, .entry:hover');
   const incoming = new Map(next.tasks.map(t => [t.id,t]));
   const order = b => current().view === 'list'
-    ? b.tasks.filter(t => current().filter === 'all' || t.kind === current().filter).map(t => t.id)
+    ? b.tasks.filter(t => matchesFilter(t,current().filter)).map(t => t.id)
     : b.shortlist.slice(0,slots);
   if (!modeChanged && board && hovering && next.health === board.health &&
       next.locale === board.locale && next.language === board.language &&
@@ -470,7 +510,7 @@ function receive(next, completions=0, reveal=false) {
     greet(completions);
     return;
   }
-  rememberPosition();
+  if (!demoFocus) rememberPosition();
   const screen = current();
   if (screen.view === 'detail' && (!incoming.has(screen.id) ||
       (!lookup(screen.id)?.previous && incoming.get(screen.id).previous))) {
@@ -489,11 +529,12 @@ function receive(next, completions=0, reveal=false) {
     screen.checked = true;
   }
   setBoard(next);
-  render(document.hasFocus() ? focusKey() : undefined);
+  render(demoFocus || (document.hasFocus() ? focusKey() : undefined), Boolean(demoFocus));
   greet(completions);
 }
 
 function rootView(view, focus=false) {
+  concealNotice();
   stopReveal();
   if (board?.demo && view !== 'overview') send({type:'demo',active:false});
   cancelPull();
@@ -508,6 +549,19 @@ function rootView(view, focus=false) {
 }
 
 function goBack() {
+  if (board?.demo && current().sample) {
+    if (current().example === 2) {
+      current().example = 3;
+      render('[data-action=simulate]',true);
+    } else send({type:'demo',active:false});
+    return;
+  }
+  if (current().view === 'notice' && current().confirm) {
+    current().confirm = false;
+    render('[data-action=confirmDismiss]');
+    return;
+  }
+  concealNotice();
   stopReveal();
   adoptPending();
   if (screens.length > 1) {
@@ -535,10 +589,10 @@ function opened(result) {
   if (result === 'accepted') {
     rootView('compact');
   } else if (lookup(id)) {
-    if (origin.view !== 'detail') stopReveal();
+    stopReveal();
     if (origin.view === 'detail') origin.error = result;
     else screens.push({view:'detail', id, error:result, focus:`[data-open="${id}"]`});
-    render('.launch', true);
+    render(visibleTitles() ? '.launch' : '[data-action=reveal]', true);
   }
 }
 
@@ -550,12 +604,12 @@ island.addEventListener('click', event => {
     if (current().view === 'compact') rootView('overview', true);
     return;
   }
-  const {action,task,open,filter,language} = button.dataset;
+  const {action,task,open,filter,list,language} = button.dataset;
   const clicked = lookup(open || task);
   const screen = current();
   rememberPosition();
   adoptPending();
-  if (['settings','more','diagnose','preview','reset','restore','demo','system'].includes(action) || task) stopReveal();
+  if (['settings','more','diagnose','preview','reset','restore','demo','system'].includes(action) || task || list) stopReveal();
   if (noticeViews.includes(action)) stopReveal();
   if (systemClick(button) || notificationClick(button)) return;
   if (open) {
@@ -571,10 +625,10 @@ island.addEventListener('click', event => {
     if (clicked?.kind === 'unread' && item?.kind === 'unread' && clicked.at === item.at && !item.keptUnread && island.querySelector('.detail')) {
       send({type:'viewed', id:task, at:item.at});
     }
-  } else if (filter) {
-    screen.filter = filter;
+  } else if (filter || action==='clearFilter') {
+    screen.filter = filter || button.dataset.parent;
     screen.scroll = 0;
-    render(`[data-filter="${filter}"]`);
+    render(`[data-filter="${screen.filter}"]`);
   } else if (action === 'settings') {
     screens.push({view:'settings',focus:'[data-action=settings]'});
     render('[data-action=back]', true);
@@ -582,9 +636,9 @@ island.addEventListener('click', event => {
     send({type:'setLanguage',language});
   } else if (action === 'toggleTether' || action === 'toggleGreeting') {
     send({type:action});
-  } else if (action === 'more') {
-    screens.push({view:'list', filter:'all', focus:'[data-action=more]'});
-    render('[data-filter=all]', true);
+  } else if (action === 'more' || list) {
+    screens.push({view:'list', filter:list || 'all', focus:focusKey()});
+    render('[data-filter][aria-pressed=true]', true);
   } else if (action === 'back') {
     goBack();
   } else if (action === 'toggle') {
@@ -617,9 +671,10 @@ island.addEventListener('click', event => {
     send({type:'titles', visible});
   } else if (action === 'demo' || action === 'exitDemo') {
     send({type:'demo',active:action === 'demo'});
-  } else if (action === 'simulate') {
-    screen.example = ((screen.example || 0) + 1) % 3;
-    render('[data-action=simulate]');
+  } else if (action === 'simulate' && board.demo) {
+    screen.example = screen.example >= 2 ? 0 : (screen.example || 0) + 1;
+    screen.scroll = screen.outerScroll = 0;
+    render(screen.example===2 ? '[data-action=back]' : '[data-action=simulate]',true);
   } else if (action === 'diagnose' || action === 'preview') {
     screens.push({view:action,focus:'[data-action='+action+']',summary:action==='preview' ? redactedSummary() : null});
     render('[data-action=back]', true);
@@ -676,11 +731,14 @@ setInterval(() => {
   }
 }, 1000);
 new ResizeObserver(() => { if (board) measure(); }).observe(island);
-window.addEventListener('blur', () => {
-  if (revealing || requestedReveal) {
+function hidePrivateContent() {
+  if (concealNotice() || revealing || requestedReveal) {
     stopReveal();
     render();
   }
-});
-window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, system, silence});
+}
+window.addEventListener('blur', hidePrivateContent);
+document.addEventListener('visibilitychange', () => { if (document.hidden) hidePrivateContent(); });
+window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, inspected, system,
+  silence() { silence(); hidePrivateContent(); }});
 send({type:'ready',outline:kittenOutline()});

@@ -266,13 +266,34 @@ impl App<'_> {
         let old = self.center.prefs.clone();
         let arrivals = match update {
             Update::Page(PageEvent::Notification { command }) => {
+                if matches!(
+                    command,
+                    notifications::Action::Inspect { .. } | notifications::Action::Dismiss { .. }
+                ) && (self.hidden || self.compact())
+                {
+                    return;
+                }
                 self.center.action(command);
                 Vec::new()
             }
             Update::Notifications(event) => {
+                let inspect = matches!(event, notifications::Event::Inspected(..));
                 let Some(arrivals) = self.center.event(event) else {
                     return;
                 };
+                if inspect {
+                    // Only the detail that requested this item may receive its text.
+                    if self.hidden || self.compact() {
+                        self.center.conceal();
+                    } else if let Some(one) = self.center.inspection()
+                        && let Ok(json) = serde_json::to_string(one)
+                    {
+                        let _ = self
+                            .webview
+                            .evaluate_script(&format!("window.disland.inspected({json})"));
+                    }
+                    return;
+                }
                 arrivals
             }
             _ => unreachable!(),
@@ -341,6 +362,7 @@ impl App<'_> {
         if let Some(layout) = self.layout {
             self.hidden = self.screen.covered(self.hwnd);
             if self.hidden && self.ready {
+                self.center.conceal();
                 let _ = self.webview.evaluate_script("window.disland.silence()");
             }
             if self.screen.clip(self.hwnd, layout, &self.outline, false) {
@@ -473,6 +495,9 @@ impl App<'_> {
                     compact,
                 };
                 let previous = self.layout.replace(layout);
+                if compact {
+                    self.center.conceal();
+                }
                 if compact && self.reveal {
                     self.reveal = false;
                     self.send_tasks(0);

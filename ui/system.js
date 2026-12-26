@@ -43,11 +43,14 @@ function sensorDescription(name) {
 
 function systemView() {
   const t = copy.signals;
-  const row = name => `<button class="option" role="switch" data-system="${name}"
-      aria-label="${t.labels[name]}" aria-describedby="hint-${name}">
-    <span class="option-symbol">${icon(name==='followQuiet'?'moon':name)}</span>
-    <span>${t.labels[name]}<small id="hint-${name}"></small></span>
-    <span class="switch" aria-hidden="true"></span></button>`;
+  const row = name => {
+    const label = name==='followQuiet' ? t.labels[name] : t.alert(t.labels[name],name);
+    return `<button class="option" role="switch" data-system="${name}"
+      aria-label="${label}" aria-describedby="hint-${name}">
+      <span class="option-symbol">${icon(name==='followQuiet'?'moon':name)}</span>
+      <span>${label}<small id="hint-${name}"></small></span>
+      <span class="switch" aria-hidden="true"></span></button>`;
+  };
   return `${header(`<span class="brand">${t.title}</span>`)}
     <div class="notice-scroll status-scroll">
       <div class="status-intro"><p class="notice-info">${t.intro}</p>
@@ -74,7 +77,9 @@ function renderSystem(screen) {
       if (button.textContent!==label) button.textContent = label;
     } else {
       const desc = button.querySelector('small');
-      const text = sensorDescription(name);
+      const value = sensorDescription(name);
+      const text = name!=='followQuiet' && systemPrefs[name] && readings && value!==copy.signals.unavailable
+        ? copy.signals.current(value) : value;
       if (desc.textContent!==text) desc.textContent = text;
       button.setAttribute('aria-checked',String(!!systemPrefs[name]));
     }
