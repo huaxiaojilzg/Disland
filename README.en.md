@@ -10,18 +10,18 @@ Disland shows local Codex task status at the top of your Windows desktop. Blue m
 
 The screenshots show titles for sample tasks from the [offline demo](./docs/design/cat-island/demo.html?lang=en). After downloading the source, open `docs/design/cat-island/demo.html` in a browser and append `?lang=en` to the local URL for English sample titles. You can try the pull cord, switch languages and mark results as read without connecting to Codex.
 
-> **Version note**　This guide covers the 0.4.0 candidate. Windows notifications arrived in 0.3.0 and system status in 0.4.0. Both builds await signing and verification. The public v0.2.7 build predates these features, title privacy controls and the language selector. Try the [offline demo](./docs/design/cat-island/index.html?lang=en) with sample data.
+> **v0.4.0 · Windows x64 compatibility build**　This release adds [screen capture, annotations and pins](#capture-and-pins), [system status alerts](./docs/design/cat-island/en/system.png), a language switcher and task title privacy controls. The installer is unsigned and omits the Windows package identity. Windows notifications may sync periodically or be unavailable. Tasks, screenshots and system status alerts work independently.
 
 ## Install and launch
 
-1. Open [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest). Under **Assets**, download the file ending in `-windows-x64-setup.exe` and the matching `SHA256SUMS.txt`. The v0.2.7 installer is unsigned, so Windows may report an unknown publisher. You can compare the SHA-256 hash with the one in the checksum file.
-2. Quit any running copy of Disland from the system tray. Run the installer. It installs for your account in `%LOCALAPPDATA%\Programs\Disland`, creates a Start menu entry and offers a desktop shortcut. No administrator access is needed. If prompted, install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download) and run setup again.
+1. Open [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest). Under **Assets**, download the file ending in `-windows-x64-setup.exe` and the matching `SHA256SUMS.txt`. The v0.4.0 installer is unsigned, so Windows may report an unknown publisher. You can compare the SHA-256 hash with the one in the checksum file.
+2. Save any pins you want to keep, then quit any running copy of Disland from the system tray. Run the installer. It installs for your account in `%LOCALAPPDATA%\Programs\Disland`, creates a Start menu entry and offers a desktop shortcut. No administrator access is needed. If prompted, install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download) and run setup again.
 3. Launch Disland from Start and open Codex under the same Windows account. You don't need an API key or Node.js. The first time you expand the strip, choose **Counts only**, **Show titles** or **Try a sample**. Older profiles without a title preference get the same choice. Results that finished before the first connection start out as read. Find them under **More → All**.
 
-To check the installer in PowerShell, run this in the download folder. Replace the example version with the one you downloaded.
+Run this command in the download folder and compare the result with `SHA256SUMS.txt`.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Disland-0.4.0-windows-x64-setup.exe
 ```
 
 **Updates and removal**　Quit Disland before running a newer installer or switching from the portable executable. To uninstall, open **Windows Settings → Apps**, select Disland and choose **Uninstall**. Upgrades and uninstallations keep preferences, read markers and WebView2 data. To roll back, uninstall the newer version before installing an earlier one.
@@ -60,7 +60,7 @@ Disland saves your language and both cat preferences across restarts. The instal
 
 ## Capture and pins
 
-This feature is available in [builds from this branch](#build-from-source). The public v0.2.7 release predates it. The EXE works without a Codex connection or notification access. The browser demo simulates the settings. See the [capture settings](./docs/design/cat-island/en/capture.png), [annotation example](./docs/design/cat-island/capture-editor.png) and [pin controls](./docs/design/cat-island/capture-pin.png).
+Starting with v0.4.0, you can capture, annotate and pin images immediately after installation. No Codex connection or notification access is required. The browser demo simulates the settings. See the [capture settings](./docs/design/cat-island/en/capture.png), [annotation example](./docs/design/cat-island/capture-editor.png) and [pin controls](./docs/design/cat-island/capture-pin.png).
 
 1. Right-click the tray icon or an empty part of the island and choose **Capture and pins**. Choose a region or window, or capture the display under the pointer. The overview also shows a capture button when space permits.
 2. Drag across one or more displays, or click a highlighted window. A window selection includes any overlapping content visible on screen. The area outside the selection stays dimmed throughout editing. Drag the border or any of the eight handles to resize. Arrow keys move the selection by one pixel, or ten with Shift.
@@ -84,6 +84,8 @@ Capture hides the island and its pins. Task and notification updates continue wi
 This implementation targets SDR. Protected content may appear blank or fail to capture. HDR colors may differ. The frozen screen images stay in memory until editing and export finish so you can keep adjusting the selection. They share a 192 MiB raw pixel budget. A pin keeps only the flattened result. You can expand a crop up to the original pin bounds when editing it again. Pins share 128 MiB of original pixels across up to 24 images. Reduce the selection, close old pins or save a file if you reach a limit.
 
 ## Windows notifications
+
+> **Compatibility build**　The v0.4.0 installer does not register a Windows package identity. If Windows denies access, tasks, screenshots and system status alerts remain available. The following steps apply where notification access is available.
 
 ![Two sample messages in one alert](./docs/design/cat-island/en/alert.png)
 
@@ -170,7 +172,7 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1
 pwsh -NoProfile -File .\scripts\test-installer.ps1
 ```
 
-The [build script](./scripts/build-installer.ps1) invokes [Inno Setup](./scripts/disland.iss). Each mode writes the versioned installer and `SHA256SUMS.txt` to its own directory. Use `Local` (the default, `target\installer`) or `IdentityTest` (`target\identity-test`) only for local tests. IdentityTest uses the Windows SDK to verify the embedded and external manifests and install the assets without adding a certificate or granting notification access.
+The [build script](./scripts/build-installer.ps1) invokes [Inno Setup](./scripts/disland.iss). Each mode writes the versioned installer and `SHA256SUMS.txt` to its own directory. Use `Local` (the default, `target\installer`) or `IdentityTest` (`target\identity-test`) only for local tests. The maintainer approved a one-time exception for v0.4.0 to ship the unsigned `Local` build without package identity. Future releases still require `Signed`. `IdentityTest` uses the Windows SDK to verify the embedded and external manifests and install the assets without adding a certificate or granting notification access.
 
 ```powershell
 pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode IdentityTest
@@ -179,7 +181,7 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode Signed -SigningThumbpr
 pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode Signed
 ```
 
-For `Signed`, use a trusted code-signing certificate with its private key in the current user's personal certificate store. Keep keys outside the repository. Use `-Timestamp` to override the timestamp server. The [identity builder](./scripts/build-identity.ps1) generates a [sparse MSIX](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/guides/sparse). The per-user [registration script](./scripts/identity.ps1) runs in Windows PowerShell. `disland.exe --check-identity` exits with 0 when Disland has package identity and 1 otherwise, without opening the UI or requesting access. Only publish verified signed files from `target\signed\<version>` rebuilt from the approved `release` commit.
+For `Signed`, use a trusted code-signing certificate with its private key in the current user's personal certificate store. Keep keys outside the repository. Use `-Timestamp` to override the timestamp server. The [identity builder](./scripts/build-identity.ps1) generates a [sparse MSIX](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/guides/sparse). The per-user [registration script](./scripts/identity.ps1) runs in Windows PowerShell. `disland.exe --check-identity` exits with 0 when Disland has package identity and 1 otherwise, without opening the UI or requesting access. Rebuild and test each release from the approved `release` commit. For signed releases, publish only verified files from `target\signed\<version>`.
 
 Pass `-PreviousInstaller` and an earlier setup path with its matching checksum file to test an upgrade. Add `-WindowSmoke` to exercise the installed executable with the isolated Windows fixtures and capture screenshots before reinstalling. On a signed build, verify identity, consent, refusal, cancellation, revocation, simulated arrivals, merging, removal, sleep and resume, tray exit, and package removal on uninstall in a clean test account.
 
