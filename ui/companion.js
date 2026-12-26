@@ -110,7 +110,7 @@ function updateGreeting() {
 }
 
 function greet(count) {
-  if (!count || board.muteGreeting || drag || !flash.hidden ||
+  if (!count || board.demo || board.muteGreeting || drag || !flash.hidden ||
       document.hidden || current().view !== 'compact' || areaHeight < 180) return;
   // Consecutive completions update the same badge, never queue a parade.
   const now = performance.now();
@@ -216,7 +216,15 @@ for (const name of ['lostpointercapture','pointercancel']) {
 // Native buttons also get a synthetic click on Enter, Space and UI Automation
 // Invoke. Pointer activation has already been handled at release.
 tether.addEventListener('click', e => { if (e.detail === 0 && !drag) toggleWithCat(); });
-window.addEventListener('blur', cancelPull);
+// On the first press WebView2 can transfer focus to the host and back
+// before pointerup. Only abandon this particular pull on a lasting blur.
+// Temporary title visibility has its own immediate blur handler.
+window.addEventListener('blur', () => {
+  const held = drag;
+  if (held) setTimeout(() => {
+    if (drag === held && !document.hasFocus()) cancelPull();
+  }, 100);
+});
 
 function kittenOutline() {
   const shape = document.querySelector('#cat-shape');

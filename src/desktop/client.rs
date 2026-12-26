@@ -136,6 +136,26 @@ pub(super) fn confirm(
     })
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum Activation {
+    Leave,
+    Restore,
+    Focus,
+    Verify,
+}
+
+fn activation(origin: isize, active: isize, target: isize, minimized: bool) -> Activation {
+    if origin == 0 || target == 0 || (active != origin && active != target) {
+        Activation::Leave
+    } else if minimized {
+        Activation::Restore
+    } else if active == target {
+        Activation::Verify
+    } else {
+        Activation::Focus
+    }
+}
+
 fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
     let mut client = find_client();
     let cold = client.is_none();
@@ -155,18 +175,26 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
     if stop.load(Ordering::Relaxed) || !is_client(hwnd) {
         return Outcome::Unconfirmed;
     }
-    if foreground() == origin {
-        unsafe {
-            if IsIconic(hwnd) != 0 {
-                ShowWindowAsync(hwnd, SW_RESTORE);
-            }
-            SetForegroundWindow(hwnd);
-        }
-    }
-    thread::sleep(Duration::from_millis(350));
     if request.match_rule == MatchRule::Never {
         return Outcome::Unconfirmed;
     }
+    let target = hwnd as isize;
+    match activation(origin, foreground(), target, unsafe { IsIconic(hwnd) } != 0) {
+        Activation::Leave => return Outcome::Unconfirmed,
+        Activation::Restore => unsafe {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+            if foreground() == origin {
+                SetForegroundWindow(hwnd);
+            }
+        },
+        Activation::Focus => unsafe {
+            if foreground() == origin {
+                SetForegroundWindow(hwnd);
+            }
+        },
+        Activation::Verify => {}
+    }
+    thread::sleep(Duration::from_millis(350));
     for attempt in 0..=if cold { 8 } else { 0 } {
         if attempt > 0 {
             thread::sleep(Duration::from_millis(240));
@@ -175,7 +203,14 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
             break;
         }
         match unsafe { verify_or_select(hwnd, request, stop) } {
-            Ok(Some(true)) => return Outcome::Accepted,
+            // UI Automation can take time even for a header match. Do not
+            // acknowledge the task if focus was lost during that query.
+            Ok(Some(true)) => {
+                if !stop.load(Ordering::Relaxed) && is_client(hwnd) && foreground() == target {
+                    return Outcome::Accepted;
+                }
+                break;
+            }
             Ok(Some(false)) | Err(_) => break,
             Ok(None) => continue, // Still loading. Never invoke a button twice.
         }
@@ -244,7 +279,11 @@ unsafe fn verify_or_select(
         let window = root.CurrentBoundingRectangle()?;
         let rect = row.CurrentBoundingRectangle()?;
         // Require a left-hand sidebar list item, not a button in the chat body.
-        if rect.left < window.left
+        if row.CurrentIsOffscreen()?.as_bool()
+            || rect.top < window.top
+            || rect.bottom > window.bottom
+            || rect.bottom <= rect.top
+            || rect.left < window.left
             || (rect.left - window.left) * 5 > window.right - window.left
             || rect.right - rect.left > (window.right - window.left) / 2
             || rect.right <= rect.left
@@ -276,7 +315,8 @@ unsafe fn verify_or_select(
         }
         let button = buttons.GetElement(0)?;
         let invoke: IUIAutomationInvokePattern = button.GetCurrentPatternAs(UIA_InvokePatternId)?;
-        if !button.CurrentIsEnabled()?.as_bool()
+        if button.CurrentIsOffscreen()?.as_bool()
+            || !button.CurrentIsEnabled()?.as_bool()
             || button.CurrentName()? != request.title.as_str()
             || stop.load(Ordering::Relaxed)
             || !is_client(hwnd)
@@ -290,10 +330,28 @@ unsafe fn verify_or_select(
             if stop.load(Ordering::Relaxed) || foreground() != hwnd as isize {
                 return Ok(Some(false));
             }
-            if in_header(&root, &toolbar, &named)? {
+            if in_header(&root, &toolbar, &named)? && foreground() == hwnd as isize {
                 return Ok(Some(true));
             }
         }
         Ok(Some(false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_minimized_and_interrupted_foreground_transitions() {
+        use Activation::*;
+        // The launcher owns window 1, Codex owns 2, a different app owns 3.
+        assert_eq!(activation(1, 1, 0, false), Leave);
+        assert_eq!(activation(1, 1, 2, false), Focus);
+        assert_eq!(activation(1, 1, 2, true), Restore);
+        assert_eq!(activation(1, 2, 2, false), Verify);
+        assert_eq!(activation(1, 3, 2, false), Leave);
+        assert_eq!(activation(1, 3, 2, true), Leave);
+        assert_eq!(activation(1, 0, 2, true), Leave);
     }
 }
