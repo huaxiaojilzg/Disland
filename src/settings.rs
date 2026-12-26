@@ -1,10 +1,26 @@
+use crate::diagnostics::Issue;
 use crate::language::Language;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Recovery {
+    Reset,
+    Restored,
+    Failed(Issue),
+}
 
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    /// Missing in legacy files. Show only counts until an explicit choice.
+    pub show_titles: Option<bool>,
     #[serde(deserialize_with = "load_language")]
     pub language: Language,
     pub hide_tether: bool,
@@ -17,6 +33,18 @@ pub struct Settings {
     pub baseline: Option<u64>,
     /// False is an explicit "keep unread" even for a post-install turn.
     pub marks: BTreeMap<String, bool>,
+    // Preserve independent preferences from compatible clients on disk.
+    // They never enter Board or any diagnostics sent to the WebView.
+    #[serde(flatten, deserialize_with = "load_extensions")]
+    pub(crate) extensions: BTreeMap<String, serde_json::Value>,
+}
+
+fn load_extensions<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeMap<String, serde_json::Value>, D::Error> {
+    let mut fields = BTreeMap::deserialize(input)?;
+    fields.remove("theme"); // Retired in 0.2. Never restore old palettes.
+    Ok(fields)
 }
 
 // A stale locale must not invalidate the other preferences or read markers.
@@ -76,10 +104,35 @@ impl Settings {
 
     pub fn load(path: &Path) -> io::Result<Self> {
         match fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => Self::decode(&bytes),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        if !value.is_object() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        for key in ["version", "schema", "schema_version", "schemaVersion"] {
+            if let Some(version) = value.get(key)
+                && !matches!(version.as_u64(), Some(0 | 1))
+            {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+        }
+        serde_json::from_value(value).map_err(|_| io::ErrorKind::InvalidData.into())
+    }
+
+    pub fn unfinished_write(path: &Path) -> bool {
+        path.with_extension("json.tmp").try_exists().unwrap_or(true)
+    }
+
+    pub fn save_checked(&mut self, path: &Path) -> io::Result<()> {
+        self.extensions = Self::load(path)?.extensions;
+        self.save(path)
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -87,12 +140,98 @@ impl Settings {
             fs::create_dir_all(parent)?;
         }
         let next = path.with_extension("json.tmp");
-        let mut writer = fs::File::create(&next)?;
+        // Replace a stale temporary file without truncating its link target.
+        if next.is_file() {
+            fs::remove_file(&next)?;
+        }
+        let mut writer = fs::File::create_new(&next)?;
         serde_json::to_writer(&mut writer, self)?;
         writer.sync_all()?;
         drop(writer);
         // On Windows std::fs::rename uses MOVEFILE_REPLACE_EXISTING.
         fs::rename(&next, path)
+    }
+
+    /// Keep every snapshot, including unparseable originals. Never accept a
+    /// backup path from the page, and never overwrite a previous backup.
+    fn snapshots(path: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+        let dir = path.with_file_name("backups");
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut snapshots = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(number) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("state-"))
+                .and_then(|s| s.strip_suffix(".json"))
+                .and_then(|s| s.parse::<u64>().ok())
+                && entry.file_type()?.is_file()
+            {
+                snapshots.push((number, entry.path()));
+            }
+        }
+        snapshots.sort_unstable_by_key(|(n, _)| *n);
+        Ok(snapshots)
+    }
+
+    pub fn has_backup(path: &Path) -> bool {
+        Self::snapshots(path).is_ok_and(|s| !s.is_empty())
+    }
+
+    pub fn recover(&self, path: &Path, restore: bool) -> io::Result<Self> {
+        let snapshots = Self::snapshots(path)?;
+        let mut replacement = if restore {
+            let mut last_error = io::Error::from(io::ErrorKind::NotFound);
+            let mut recovered = None;
+            for (_, backup) in snapshots.iter().rev() {
+                match fs::read(backup).and_then(|bytes| Self::decode(&bytes)) {
+                    Ok(data) => {
+                        recovered = Some(data);
+                        break;
+                    }
+                    Err(e) => last_error = e,
+                }
+            }
+            recovered.ok_or(last_error)?
+        } else {
+            Self::default()
+        };
+        // A restore must not silently opt into exposing titles.
+        replacement.show_titles = Some(false);
+        // Task recovery must not re-enable Windows notifications or system
+        // sensors, or change the language used to confirm it.
+        replacement.language = self.language;
+        replacement.system = self.system;
+        replacement.notifications.clone_from(&self.notifications);
+        // Do not resurrect opt-ins from an older backup. Keep only extensions
+        // from the currently installed, compatible profile.
+        replacement.extensions.clear();
+        match fs::read(path) {
+            Ok(bytes) => {
+                if let Ok(current) = Self::decode(&bytes) {
+                    replacement.extensions = current.extensions;
+                }
+                let dir = path.with_file_name("backups");
+                fs::create_dir_all(&dir)?;
+                let number = snapshots.last().map_or(0, |(n, _)| *n).saturating_add(1);
+                let backup = dir.join(format!("state-{number}.json"));
+                let mut copy = fs::File::create_new(&backup)?;
+                if let Err(e) = copy.write_all(&bytes).and_then(|()| copy.sync_all()) {
+                    drop(copy);
+                    let _ = fs::remove_file(backup);
+                    return Err(e);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        replacement.save(path)?;
+        Ok(replacement)
     }
 }
 
@@ -208,5 +347,51 @@ mod tests {
         fs::write(&file, "{").unwrap();
         assert!(Settings::load(&file).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"{");
+    }
+
+    #[test]
+    fn backup_must_succeed_before_reset_and_restore_does_not_expose_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let mut original = Settings {
+            baseline: Some(25),
+            show_titles: Some(true),
+            ..Default::default()
+        };
+        original.mark("chat/one", 4, false);
+        original.save(&state).unwrap();
+        let backups = dir.path().join("backups");
+        fs::write(&backups, "blocked").unwrap();
+        assert!(original.recover(&state, false).is_err());
+        assert_eq!(Settings::load(&state).unwrap(), original);
+        fs::remove_file(&backups).unwrap();
+        let reset = original.recover(&state, false).unwrap();
+        assert!(reset.marks.is_empty());
+        assert_eq!(
+            Settings::load(&backups.join("state-1.json")).unwrap(),
+            original
+        );
+        let restored = original.recover(&state, true).unwrap();
+        original.show_titles = Some(false);
+        assert_eq!(restored, original);
+        assert_eq!(
+            Settings::load(&backups.join("state-2.json")).unwrap(),
+            reset
+        );
+        assert_eq!(Settings::load(&state).unwrap(), restored);
+    }
+
+    #[test]
+    fn storage_failures_have_actionable_codes_without_the_original_error_message() {
+        for (kind, issue) in [
+            (io::ErrorKind::StorageFull, Issue::Full),
+            (io::ErrorKind::PermissionDenied, Issue::Denied),
+            (io::ErrorKind::ReadOnlyFilesystem, Issue::Denied),
+            (io::ErrorKind::InvalidData, Issue::Damaged),
+        ] {
+            let error = io::Error::new(kind, "private file path");
+            assert_eq!(Issue::from(&error), issue);
+            assert!(!serde_json::to_string(&issue).unwrap().contains("private"));
+        }
     }
 }

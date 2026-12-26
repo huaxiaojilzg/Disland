@@ -76,7 +76,7 @@ function renderSystem(screen) {
       button.setAttribute('aria-checked',String(!!systemPrefs[name]));
     }
   }
-  content.querySelector('.save-error').hidden = !board.saveFailed;
+  content.querySelector('.save-error').hidden = !board.storage;
 }
 
 function systemClick(button) {
@@ -102,7 +102,7 @@ function system(prefs, snapshot, changes=[]) {
       snapshot.power.percent==null || snapshot.power.percent>20;
     return snapshot[entry.kind] == null;
   });
-  if (!board) return;
+  if (!board || board.demo) return;
   if (current().view==='settings') {
     content.querySelector('#system-status').textContent = systemSummary();
   }

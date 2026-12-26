@@ -20,6 +20,7 @@
   // native handle or a real thread to the demo.
   (() => {
     let items = [], serial = 1, hideTether = false, muteGreeting = false;
+    let showTitles = true, reveal = false, demo = false, backup = null, recovery = null, recoverySeq = 0;
     const notify = info => parent.postMessage({dislandDemo:true,...info},'*');
     const note = (text) => notify({note:text});
     const english = new URLSearchParams(location.search).get('lang') === 'en';
@@ -109,7 +110,9 @@
       const running = sorted.filter(t=>t.kind==='running');
       const shortlist = [unread[0],...running,...unread.slice(1)].filter(Boolean).slice(0,3).map(t=>t.id);
       const locale = language === 'system' ? system : language;
-      window.disland.receive({tasks:structuredClone(sorted),shortlist,hideTether,muteGreeting,language,locale,health:'ready'},count);
+      const report = {logs:items.length,unnamed:0,unreadable:0,records:{unknown:0,malformed:0,oversized:0,unfinished:0}};
+      window.disland.receive({tasks:structuredClone(sorted),shortlist,hideTether,muteGreeting,language,locale,health:'ready',
+        report,showTitles,demo,backup:Boolean(backup),recovery,recoverySeq},count,reveal);
       notify({locale});
     }
     let width;
@@ -149,6 +152,20 @@
           toggleSensor(msg.setting,msg.on);
         } else if(msg.type==='notification') {
           command(msg.command);
+        } else if (msg.type==='titles') {
+          showTitles=msg.visible; reveal=false; paint();
+        } else if (msg.type==='reveal') {
+          reveal=msg.active; paint();
+        } else if (msg.type==='demo') {
+          demo=msg.active; paint();
+        } else if (msg.type==='recover' && msg.confirmed) {
+          const last=structuredClone(items);
+          if (msg.restore && backup) items=backup;
+          else reset();
+          backup=last;
+          recoverySeq++;
+          recovery=msg.restore?'restored':'reset';
+          showTitles=false; reveal=false; paint();
         } else if (msg.type==='mark') {
           mark(task,msg.read);
           note(msg.read?'已读记录已更新。':'已手动保留未读。再打开一次，提醒仍会保留。');
@@ -162,7 +179,7 @@
           muteGreeting=!muteGreeting; paint();
           note(muteGreeting?'已关闭完成问候，任务状态照常更新。':'已开启完成问候。点「模拟完成」试试。');
         } else if (msg.type==='viewed' || msg.type==='open') {
-          if(task && !task.keptUnread) mark(task,true);
+          if(task && !task.keptUnread && (msg.type==='viewed' || msg.unreadAt===task.at)) mark(task,true);
           if(msg.type==='open') {
             window.disland.opened('accepted');
             note('模拟跳转至「'+task.title+'」。演示不会启动客户端。');
@@ -208,6 +225,7 @@
     });
   })();
   </script>
+  <script src="../../../ui/support.js"></script>
   <script src="../../../ui/alerts.js"></script>
   <script src="../../../ui/system.js"></script>
   <script src="../../../ui/island.js"></script>

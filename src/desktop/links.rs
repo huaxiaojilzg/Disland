@@ -66,27 +66,32 @@ impl Request {
 // Shell extensions and activation may block. Keep them off both the message
 // pump and the session scanner, and join this thread before releasing the HWND.
 pub(super) struct Opener {
-    tx: Option<Sender<Request>>,
+    tx: Option<Sender<(Request, isize)>>,
     worker: Option<JoinHandle<()>>,
     stopping: Arc<AtomicBool>,
 }
 
 impl Opener {
     pub fn start(reply: impl Fn(Outcome) + Send + 'static) -> Self {
-        let (tx, rx) = mpsc::channel::<Request>();
+        let (tx, rx) = mpsc::channel::<(Request, isize)>();
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
         let worker = thread::spawn(move || {
             let flags = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
             let initialized = unsafe { CoInitializeEx(null(), flags) } >= 0;
-            for request in rx {
+            for (request, origin) in rx {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
                 let result = if initialized {
-                    let foreground = client::foreground();
-                    let outcome = dispatch(&request);
-                    client::confirm(&request, foreground, outcome, &stop)
+                    // A queued click must not launch an app over a different
+                    // foreground window the user has since switched to.
+                    if origin == 0 || client::foreground() != origin {
+                        Outcome::Unconfirmed
+                    } else {
+                        let outcome = dispatch(&request);
+                        client::confirm(&request, origin, outcome, &stop)
+                    }
                 } else {
                     Outcome::Failed
                 };
@@ -103,8 +108,10 @@ impl Opener {
         }
     }
 
-    pub fn submit(&self, request: Request) -> bool {
-        self.tx.as_ref().is_some_and(|tx| tx.send(request).is_ok())
+    pub fn submit(&self, request: Request, origin: isize) -> bool {
+        self.tx
+            .as_ref()
+            .is_some_and(|tx| tx.send((request, origin)).is_ok())
     }
 }
 
@@ -170,6 +177,8 @@ mod tests {
                 activity: None,
                 duration_ms: None,
                 at: 1,
+                last_event: 1,
+                snoozed: false,
             }],
             ..Default::default()
         }

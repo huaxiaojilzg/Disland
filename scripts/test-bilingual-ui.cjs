@@ -138,8 +138,8 @@ async function verify(browser, locale) {
     const initial = board;
     const task = {...initial.tasks[0],title:'',phase:'failed',kind:'read',durationMs:0};
     const offline = {...initial,health:'offline',lastSync:Date.now(),tasks:[task],shortlist:[]};
-    window.disland.receive({...offline,saveFailed:true});
-    const save = el.querySelector('.save-error').innerText;
+    window.disland.receive({...offline,storage:'denied'});
+    const save = el.querySelector('.summary-checks .check:last-child .warning').innerText;
     window.disland.rootView('list');
     const retry = el.querySelector('[data-action=refresh]').textContent;
     el.querySelector('[data-task]').click();
@@ -153,7 +153,7 @@ async function verify(browser, locale) {
     window.disland.receive(initial);
     return {save,retry,title,summary,message,link};
   });
-  assert.equal(warnings.save,en?'Local changes not saved':'本地状态未保存');
+  assert.equal(warnings.save,en?'Not saved':'未保存');
   assert.equal(warnings.retry,en?'Retry':'重试');
   assert.equal(warnings.title,en?'Untitled task':'未命名任务');
   assert.equal(warnings.summary,en?'Failed · under 1s':'失败 · 用时 不到 1 秒');

@@ -3,7 +3,10 @@
 use serde::Deserialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::model::{Activity, Phase};
+use crate::{
+    diagnostics::Records,
+    model::{Activity, Phase},
+};
 
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty()
@@ -95,14 +98,27 @@ struct Payload {
     started_at: Option<u64>,
     completed_at: Option<u64>,
     duration_ms: Option<u64>,
-    status: Option<String>,
-    item: Option<Item>,
+    #[serde(default)]
+    status: EndState,
+    item: Option<TypeTag>,
 }
 
 #[derive(Deserialize)]
-struct Item {
+struct TypeTag {
     #[serde(rename = "type")]
     tag: String,
+}
+
+// Older completion events omit status. An explicit but unrecognized
+// value (including null or a new object format) is not evidence of success.
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+enum EndState {
+    Label(String),
+    Other(serde::de::IgnoredAny),
+    #[default]
+    #[serde(skip)]
+    Omitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +126,7 @@ pub struct Turn {
     pub id: String,
     pub phase: Phase,
     pub at: u64,
+    pub last_event: u64,
     pub activity: Option<Activity>,
     pub duration_ms: Option<u64>,
 }
@@ -119,28 +136,85 @@ enum Event {
     Activity {
         id: String,
         activity: Option<Activity>,
+        at: Option<u64>,
     },
+    Unknown {
+        id: String,
+        at: Option<u64>,
+    },
+    Ignored,
+    Malformed,
 }
 
-fn decode(line: &[u8]) -> Option<Event> {
-    let msg = serde_json::from_slice::<Envelope<Payload>>(line).ok()?;
-    if msg.tag != "event_msg" {
-        return None;
-    }
+fn lifecycle(tag: &str) -> bool {
+    (tag.starts_with("task_") || tag.starts_with("turn_"))
+        && !matches!(tag, "turn_diff" | "turn_context" | "turn_plan_updated")
+}
+
+fn decode(line: &[u8]) -> Event {
+    // Non-event envelopes have different payload shapes, including strings
+    // and arrays. A valid unrelated record must not trip the format alarm.
+    let msg = match serde_json::from_slice::<Envelope<Payload>>(line) {
+        Ok(msg) if msg.tag == "event_msg" => msg,
+        Ok(_) => return Event::Ignored,
+        Err(_) => {
+            return match serde_json::from_slice::<Envelope<serde::de::IgnoredAny>>(line) {
+                Ok(msg) if msg.tag != "event_msg" => Event::Ignored,
+                // Unrelated message types can reuse fields such as "item"
+                // with a different schema. Inspect the tag before counting a
+                // type error as a broken task or activity record.
+                Ok(_)
+                    if serde_json::from_slice::<Envelope<TypeTag>>(line).is_ok_and(|m| {
+                        let name = m.payload.tag.as_str();
+                        !lifecycle(name) && !matches!(name, "item_started" | "item_completed")
+                    }) =>
+                {
+                    Event::Ignored
+                }
+                _ => Event::Malformed,
+            };
+        }
+    };
     let payload = msg.payload;
-    let id = payload.turn_id.filter(|id| valid_id(id))?;
-    let phase = match payload.tag.as_str() {
+    let tag = payload.tag.as_str();
+    let lifecycle = lifecycle(tag);
+    let Some(id) = payload.turn_id.filter(|id| valid_id(id)) else {
+        return if lifecycle {
+            Event::Malformed
+        } else {
+            Event::Ignored
+        };
+    };
+    let numeric = if matches!(tag, "task_started" | "turn_started") {
+        payload.started_at
+    } else {
+        payload.completed_at.or(payload.started_at)
+    };
+    let at = msg
+        .timestamp
+        .as_ref()
+        .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
+        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
+        .or_else(|| numeric.map(|n| if n < 100_000_000_000 { n * 1000 } else { n }));
+    let phase = match tag {
         "task_started" | "turn_started" => Phase::Running,
-        "turn_aborted" | "task_aborted" | "turn_interrupted" => Phase::Interrupted,
+        "turn_aborted" | "task_aborted" | "turn_interrupted" | "task_interrupted" => {
+            Phase::Interrupted
+        }
         "turn_failed" | "task_failed" => Phase::Failed,
-        "task_complete" | "turn_completed" | "task_completed" => match payload.status.as_deref() {
-            Some("failed" | "error") => Phase::Failed,
-            Some("interrupted" | "cancelled" | "canceled") => Phase::Interrupted,
-            Some("completed" | "success") | None => Phase::Completed,
-            _ => return None,
+        "task_complete" | "turn_completed" | "task_completed" => match payload.status {
+            EndState::Omitted => Phase::Completed,
+            EndState::Other(_) => return Event::Unknown { id, at },
+            EndState::Label(label) => match label.as_str() {
+                "failed" | "error" => Phase::Failed,
+                "interrupted" | "cancelled" | "canceled" => Phase::Interrupted,
+                "completed" | "success" => Phase::Completed,
+                _ => return Event::Unknown { id, at },
+            },
         },
-        "item_completed" => {
-            let activity = match payload.item?.tag.as_str() {
+        "item_completed" | "item_started" => {
+            let activity = match payload.item.as_ref().map_or("", |i| i.tag.as_str()) {
+                _ if tag == "item_started" => None,
                 "CommandExecution" => Some(Activity::Command),
                 "FileChange" => Some(Activity::FileChange),
                 "McpToolCall" | "DynamicToolCall" => Some(Activity::Tool),
@@ -148,30 +222,24 @@ fn decode(line: &[u8]) -> Option<Event> {
                 "ImageView" => Some(Activity::Image),
                 "AgentMessage" => Some(Activity::Progress),
                 "Reasoning" => None,
-                _ => return None,
+                _ => return Event::Ignored,
             };
-            return Some(Event::Activity { id, activity });
+            return Event::Activity { id, activity, at };
         }
-        _ => return None,
+        _ if lifecycle => return Event::Unknown { id, at },
+        _ => return Event::Ignored,
     };
-    let numeric = if phase == Phase::Running {
-        payload.started_at
-    } else {
-        payload.completed_at
+    let Some(at) = at else {
+        return Event::Malformed;
     };
-    let at = msg
-        .timestamp
-        .as_ref()
-        .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
-        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
-        .or_else(|| numeric.map(|n| if n < 100_000_000_000 { n * 1000 } else { n }))?;
-    Some(Event::Status(Turn {
+    Event::Status(Turn {
         id,
         phase,
         at,
+        last_event: at,
         activity: None,
         duration_ms: payload.duration_ms,
-    }))
+    })
 }
 
 #[derive(Default)]
@@ -179,20 +247,54 @@ pub struct Timeline {
     // At most one historical result from before installation, then observed turns.
     pub turns: Vec<Turn>,
     pub reached_history: bool,
+    pub records: Records,
 }
 
 impl Timeline {
     pub fn accept(&mut self, line: &[u8], baseline: u64) {
-        let Some(event) = decode(line) else { return };
-        let next = match event {
-            Event::Activity { id, activity } => {
+        let next = match decode(line) {
+            Event::Ignored => return,
+            Event::Malformed => {
+                self.records.malformed += 1;
+                return;
+            }
+            Event::Activity { id, activity, at } => {
                 if let Some(turn) = self.turns.last_mut()
                     && turn.phase == Phase::Running
                     && turn.id == id
+                    && at.is_none_or(|a| a >= turn.last_event)
                 {
                     turn.activity = activity;
+                    if let Some(at) = at {
+                        turn.last_event = at;
+                    }
                 }
                 return;
+            }
+            Event::Unknown { id, at } => {
+                self.records.unknown += 1;
+                // Unknown lifecycle data never finishes a turn. An earlier
+                // or unrelated record must not change the active task.
+                if let Some(turn) = self.turns.last_mut()
+                    && turn.id == id
+                    && turn.phase.unresolved()
+                    && at.is_none_or(|a| a >= turn.at)
+                {
+                    turn.phase = Phase::Unknown;
+                    turn.activity = None;
+                    return;
+                }
+                // A terminal record can be the very first event in a
+                // truncated log. Keep it pending when it has its own time.
+                let Some(at) = at else { return };
+                Turn {
+                    id,
+                    phase: Phase::Unknown,
+                    at,
+                    last_event: at,
+                    activity: None,
+                    duration_ms: None,
+                }
             }
             Event::Status(turn) => turn,
         };
@@ -202,13 +304,13 @@ impl Timeline {
             }
             if last.id == next.id {
                 // A duplicate start or terminal must never un-complete or re-notify.
-                if last.phase != Phase::Running || next.phase == Phase::Running {
+                if !last.phase.unresolved() || next.phase.unresolved() {
                     return;
                 }
                 self.turns.pop();
             } else if self.turns.iter().any(|t| t.id == next.id) {
                 return;
-            } else if last.phase == Phase::Running {
+            } else if last.phase.unresolved() {
                 // Different turn. Don't label the lost turn successful.
                 if next.phase != Phase::Running {
                     return;
@@ -248,6 +350,20 @@ mod tests {
         assert_eq!(timeline.turns[0].at, 4000);
         assert_eq!(timeline.turns[1].phase, Phase::Running);
         assert_eq!(timeline.turns[1].activity, Some(Activity::FileChange));
+    }
+
+    #[test]
+    fn unrelated_messages_may_use_different_payload_fields() {
+        let mut timeline = Timeline::default();
+        for line in [
+            r#"{"type":"event_msg","payload":{"type":"token_count","item":false,"status":24}}"#,
+            r#"{"type":"event_msg","payload":{"type":"turn_diff","turn_id":"a","item":{"contents":[]}}}"#,
+            r#"{"type":"context","payload":["unrelated"]}"#,
+        ] {
+            timeline.accept(line.as_bytes(), 0);
+        }
+        assert_eq!(timeline.records, Records::default());
+        assert!(timeline.turns.is_empty());
     }
 
     #[test]

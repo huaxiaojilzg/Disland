@@ -1,8 +1,9 @@
 'use strict';
 
-let copy;
+let copy, product;
 const taskTitle = task => task.title || copy.untitled;
 const paths = {
+  privacy: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
   signals:'M3 12h4l3-8 4 16 3-8h4',
   volume:'M3 9v6h4l5 4V5L7 9H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
   muted:'M3 9v6h4l5 4V5L7 9H3Zm13 1 5 5m0-5-5 5',
@@ -55,6 +56,9 @@ let pending = null;
 let slots = 3;
 let lastSize = '';
 let opening = null;
+let recovering = false;
+let revealing = false;
+let requestedReveal = false;
 
 // A superellipse joins each straight edge with zero curvature. Integrate
 // pixel coverage along 32 subrows, then mirror the exact same corner.
@@ -116,9 +120,10 @@ const escapeText = value => value.replace(/[&<>"']/g, ch => ({
 
 function formatTime(task) {
   const end = board.health === 'offline' ? board.lastSync || task.at : Date.now();
-  const seconds = Math.max(0, Math.floor((end - task.at) / 1000));
+  const stamp = task.kind === 'pending' ? task.lastEvent : task.at;
+  const seconds = Math.max(0, Math.floor((end - stamp) / 1000));
   const two = n => String(n).padStart(2, '0');
-  if (task.phase === 'running') {
+  if (task.kind === 'running') {
     const hours = Math.floor(seconds / 3600);
     return (hours ? hours + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
   }
@@ -126,19 +131,28 @@ function formatTime(task) {
   if (seconds < 3600) return copy.minutes(Math.floor(seconds / 60));
   if (seconds < 86400) return copy.hours(Math.floor(seconds / 3600));
   if (seconds < 604800) return copy.days(Math.floor(seconds / 86400));
-  return copy.date(new Date(task.at));
+  return copy.date(new Date(stamp));
 }
 
 function setBoard(next) {
-  if (next.locale !== board?.locale) {
+  // A periodic refresh or a late jump response cannot complete a recovery.
+  if (next.recoverySeq !== board?.recoverySeq) recovering = false;
+  const localeChanged = next.locale !== board?.locale;
+  if (localeChanged) {
     copy = messages[next.locale];
+    product = copy.product;
     root.lang = next.locale;
     document.title = 'Disland · ' + copy.theme;
     island.setAttribute('aria-label','Codex ' + copy.tasks);
     if (!greeting.hidden) updateGreeting();
   }
   board = next;
-  byId = new Map(next.tasks.map(t => [t.id, t]));
+  byId = new Map(next.tasks.map((t,i) => {
+    t.number = i + 1;
+    if (!visibleTitles()) t.title = '';
+    return [t.id,t];
+  }));
+  if (localeChanged && current().view === 'preview') current().summary = redactedSummary();
   pending = null;
 }
 
@@ -148,86 +162,98 @@ const count = kind => board.tasks.filter(t => t.kind === kind).length;
 const badge = kind => `<span class="inline">${mark(kind)}${copy.status[kind]} ${count(kind)}</span>`;
 const time = t => `<time data-clock="${t.id}">${formatTime(t)}</time>`;
 
-function meta(t, detail = false) {
-  const done = detail && t.phase !== 'running';
-  const warning = ['failed','interrupted'].includes(t.phase);
-  const color = done ? (warning ? 'warning' : 'unread') : t.kind;
-  const symbol = done ? (warning ? '' : icon('done')) : mark(t.kind);
+const visibleTitles = () => board.showTitles === true || revealing;
+const terminal = t => t.kind === 'unread' || t.kind === 'read';
+const warningResult = t => ['failed','interrupted'].includes(t.phase);
+const result = t => terminal(t) ? copy.phase[t.phase]+' · '+copy.status[t.kind] : copy.status[t.kind];
+const titleOf = t => visibleTitles() ? taskTitle(t) : product.task+' '+t.number;
+const noteOf = t => t.kind !== 'pending' ? taskSummary(t,copy) :
+  t.phase === 'unknown' ? product.unknown : product.stale;
+const revealButton = () => board.showTitles === false && !board.titleChangePending && !board.storage
+  ? `<button class="quiet reveal" data-action="reveal">${revealing ? product.conceal : product.reveal}</button>` : '';
+
+function meta(t) {
+  const color = warningResult(t) ? 'warning' : t.kind;
   return `<span class="meta">
-    <span class="inline ${color}">${symbol}${done ? copy.phase[t.phase] : copy.status[t.kind]}</span>${time(t)}
+    <span class="inline ${color}">${mark(t.kind)}${result(t)}</span>${time(t)}
   </span>`;
 }
 
 function taskButton(t, action, content) {
-  const title = escapeText(taskTitle(t));
+  const title = escapeText(titleOf(t));
   const hint = action === 'open' ? copy.open : copy.details;
   const label = [hint,copy.status[t.kind],t.previous && copy.previous,
-    ['failed','interrupted'].includes(t.phase) && copy.phase[t.phase],title].filter(Boolean).join(copy.comma);
+    terminal(t) && copy.phase[t.phase],title].filter(Boolean).join(copy.comma);
   return `<button data-${action}="${t.id}" title="${hint} · ${title}"
     aria-label="${label}">${content}</button>`;
 }
 
-function issueText() {
-  if (board.health === 'offline') return copy.offline;
-  if (board.health === 'partial') return copy.partial;
-  if (board.saveFailed) return copy.saveFailed;
-  return '';
-}
-
-function warningBar() {
-  if (!issueText()) return '';
-  const last = board.lastSync ? ' · ' + copy.lastSync + ' ' + new Date(board.lastSync).toLocaleTimeString(board.locale) : '';
-  return `<div class="issue" role="status"><span>${issueText()}${last}</span>
-    <button class="chip" data-action="refresh">${copy.retry}</button></div>`;
-}
-
 function quickView(compact) {
+  if (board.demo) {
+    return compact ? `<button class="compact" data-action="overview">${brand()} · ${product.demoTitle}</button>` : demoView();
+  }
   const shown = board.shortlist.slice(0, slots).map(lookup).filter(Boolean);
   const reminders = board.tasks.filter(t => t.previous && t.keptUnread).length;
-  const empty = reminders ? copy.reminders(reminders)
-    : board.tasks.length ? copy.caughtUp : copy.empty.all;
+  const empty = reminders ? copy.reminders(reminders) : idleText();
+  const kinds = ['unread','running',...(count('pending') ? ['pending'] : [])];
+  const totals = kinds.map(k => copy.status[k]+' '+count(k)).join(' · ');
   if (compact) {
-    // One target across the whole strip. Task actions exist only after expansion.
-    const summary = shown.map(t => copy.status[t.kind] + copy.comma + taskTitle(t)).join(copy.period);
+    // Only counts are shown unless the user permanently opted in. A temporary
+    // reveal is scoped to one expanded screen and can never reach this strip.
+    const masked = board.showTitles !== true;
+    const issues = ['failed','interrupted'].map(phase => {
+      const n = board.tasks.filter(t => t.phase === phase && t.kind === 'unread' &&
+        (masked || !shown.includes(t))).length;
+      return n ? copy.phase[phase]+' '+n : '';
+    }).filter(Boolean);
+    const details = masked ? [totals] : shown.map(t =>
+      copy.status[t.kind]+copy.comma+(terminal(t) ? copy.phase[t.phase]+copy.comma : '')+taskTitle(t));
+    const summary = [...details,...issues].join(copy.period);
     const n = notificationCount();
     const label = [copy.expand,issueText(),summary || empty,n ? copy.notice.center+' '+n : ''].filter(Boolean).join(copy.comma);
-    const status = issueText() && shown.length ? '<span class="warning">!</span>' : '';
+    const status = issueText() || issues.length ? '<span class="warning">!</span>' : '';
     const previews = shown.map(t =>
-      `<span class="slot">${mark(t.kind)}<span class="clip">${escapeText(taskTitle(t))}</span></span>`);
+      `<span class="slot">${mark(t.kind)}${warningResult(t) ? '<span class="warning">'+copy.phase[t.phase]+'</span>' : ''}<span class="clip">${escapeText(taskTitle(t))}</span></span>`);
+    const hint = board.showTitles == null ? product.mode :
+      masked && board.tasks.length ? totals : issueText() || empty;
     return `<button class="compact" data-action="overview" aria-label="${escapeText(label)}">
       <span class="brand">${icon('paw')}<span>Codex</span>${status}</span>
-      ${shown.length ? `<span class="columns">${previews.join('')}</span>`
-        : `<span class="empty clip">${issueText() || empty}</span>`}${noticeBadge()}
+      ${shown.length && !masked ? `<span class="columns">${previews.join('')}</span>`
+        : `<span class="empty clip">${hint}</span>`}${noticeBadge()}
     </button>`;
   }
+  if (board.showTitles == null) return introView();
   const items = shown.map(t => {
-    const title = taskButton(t, 'open', `<span class="clip">${escapeText(taskTitle(t))}</span>`);
-    const detail = taskButton(t, 'task', `${meta(t)}<span class="clip muted">${taskSummary(t,copy)}</span>`);
+    const title = taskButton(t, 'open', `<span class="clip">${escapeText(titleOf(t))}</span>`);
+    const detail = taskButton(t, 'task', `${meta(t)}<span class="clip muted">${escapeText(noteOf(t))}</span>`);
     return `<div class="slot">${title}${detail}</div>`;
   }).join('');
-  const content = shown.length
-    ? `<div class="columns cards">${items}</div>`
-    : `<div class="empty">${issueText() || empty}</div>`;
+  const cards = visibleTitles() && shown.length ? `<div class="columns cards">${items}</div>` : '';
+  const privacy = board.showTitles === false && board.tasks.length ?
+    `<div class="privacy-line">${revealing ? product.temporary : product.private}${revealButton()}</div>` : '';
   return `<div class="bar">${brand()}
-    <div class="counts">${badge('unread')}${badge('running')}</div>
+    <div class="counts">${kinds.map(badge).join('')}</div>
     <span class="stretch"></span>${noticeButton()}${more()}${settings()}${collapse()}
-  </div>${warningBar()}${!shown.length && issueText() ? '' : content}`;
+  </div>${warningBar()}${cards}${privacy}${!shown.length ? emptyView() : ''}`;
 }
 
 function listView(filter) {
   const rows = board.tasks.filter(t => filter === 'all' || t.kind === filter);
-  const tabs = ['all','unread','running'].map(kind => {
-    const label = kind === 'all' ? copy.all + ' ' + board.tasks.length : badge(kind);
+  const tabs = ['all','unread','running',...(count('pending') || filter==='pending' ? ['pending'] : [])].map(kind => {
+    const label = kind === 'all' ? copy.all+' '+board.tasks.length : badge(kind);
     return `<button data-filter="${kind}" aria-pressed="${kind === filter}">${label}</button>`;
   });
   const entries = rows.map(t => {
-    const title = taskButton(t, 'open', `${mark(t.kind)}<span class="clip">${t.previous ? copy.history + ' · ' : ''}${escapeText(taskTitle(t))}</span>`);
-    const detail = taskButton(t, 'task', `<span class="status ${t.kind}">${copy.status[t.kind]}</span>
+    const value = `${mark(t.kind)}<span class="clip">${t.previous ? copy.history+' · ' : ''}${escapeText(titleOf(t))}</span>`;
+    const title = visibleTitles() ? taskButton(t, 'open', value) : `<span class="anonymous">${value}</span>`;
+    const status = t.snoozed ? product.snoozed : result(t);
+    const detail = taskButton(t, 'task', `<span class="status ${warningResult(t)?'warning':t.kind}">${status}</span>
       ${time(t)}${icon('arrow')}`);
     return `<div class="entry ${t.kind}-row">${title}${detail}</div>`;
   });
-  return `${header(brand(),settings())}<div class="filters" role="group" aria-label="${copy.filter}">${tabs.join('')}</div>
-    ${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${copy.empty[filter]}</div>`}</div>`;
+  const empty = {...copy.empty,all:idleText(),pending:product.emptyPending};
+  return `${header(brand(),revealButton()+settings())}<div class="filters" role="group" aria-label="${copy.filter}">${tabs.join('')}</div>
+    ${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${empty[filter]}</div>`}</div>`;
 }
 
 function settingsView() {
@@ -244,6 +270,7 @@ function settingsView() {
       <button data-language="zh-CN" lang="zh-CN">简体中文</button>
       <button data-language="en" lang="en">English</button>
     </div>
+    <div class="options privacy-option">${option('toggleTitles','privacy',product.titles,product.titlesHint)}</div>
     <div class="option-label">${copy.theme}</div>
     <div class="options">
       ${option('toggleTether','pull',copy.tether,copy.tetherHint)}
@@ -258,25 +285,34 @@ function settingsView() {
         <span class="option-symbol">${icon('signals')}</span>
         <span>${copy.signals.title}<small id="system-status"></small></span>${icon('arrow')}</button>
     </div>
-    <div class="save-error" role="status" hidden>${copy.saveFailed}</div>`;
+    <div class="option-label">${product.local}</div>
+    <button class="support check-button" data-action="diagnose" aria-label="${product.support}" aria-describedby="check-summary">
+      <span id="check-summary" class="summary-checks"></span><span class="check-link">${product.support} ${icon('arrow')}</span>
+    </button>`;
 }
 
 function detailView(t) {
   if (!t) return `${header()}<div class="empty">${copy.missing}</div>`;
   const reason = copy.error[current().error];
-  const action = t.kind === 'running'
-    ? ''
-    : `<button class="chip" data-action="toggle">${t.kind === 'read' ? copy.unread : copy.read}</button>`;
+  const action = t.kind === 'pending'
+    ? `<button class="chip" data-action="snooze">${t.snoozed ? product.restoreTask : product.snooze}</button>`
+    : terminal(t) ? `<button class="chip" data-action="toggle">${t.kind === 'read' ? copy.unread : copy.read}</button>` : '';
+  const title = escapeText(titleOf(t));
+  const last = new Date(t.lastEvent || t.at).toLocaleString(board.locale,{hour12:false});
+  const progress = terminal(t) ? '' : `<p>${product.last} · ${last}${t.kind === 'pending'
+    ? '<br>'+product.pendingHint : ''}</p>`;
+  const launch = visibleTitles()
+    ? `<button class="chip launch" data-open="${t.id}">${icon('launch')}${reason ? copy.retryOpen : copy.open}</button>`
+    : revealButton();
   return `${header()}${warningBar()}<div class="detail">
-    <h2><button data-open="${t.id}" title="${copy.open}">${escapeText(taskTitle(t))}</button></h2>
+    <h2>${visibleTitles() ? `<button data-open="${t.id}" title="${copy.open}">${title}</button>` : title}</h2>
     ${t.kind === 'unread' && !t.keptUnread
-      ? `<button class="read-result" data-action="viewed" aria-label="${copy.viewed}">${meta(t,true)}</button>`
-      : meta(t,true)}
+      ? `<button class="read-result" data-action="viewed" aria-label="${copy.viewed}">${meta(t)}</button>`
+      : meta(t)}
     ${t.keptUnread ? `<div class="kept">${t.previous ? copy.previous + ' · ' : ''}${copy.kept}</div>` : ''}
-    <p>${taskSummary(t,copy)}</p>
-    ${reason ? `<p class="link-error" role="alert">${reason}</p>` : ''}
-    <div class="actions"><button class="chip launch" data-open="${t.id}">
-      ${icon('launch')}${reason ? copy.retryOpen : copy.open}</button>${action}</div>
+    <p>${noteOf(t)}</p>${progress}
+    ${reason ? `<p class="link-error" role="alert">${reason}${t.kind === 'unread' ? ' '+product.retained : ''}</p>` : ''}
+    <div class="actions">${launch}${action}</div>
     </div>`;
 }
 
@@ -313,16 +349,27 @@ matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',syncBrea
 function render(focusSelector, animate=false) {
   if (!board) return;
   const screen = current();
-  if (screen.view !== 'compact') silence();
+  if (board.demo || screen.view !== 'compact') silence();
   else if (board.muteGreeting) endGreeting();
   setHandle();
   island.classList.toggle('animate', animate);
   island.classList.toggle('has-running', board.health !== 'offline' && board.tasks.some(t => t.kind === 'running'));
+  if (island.dataset.view !== screen.view) island.scrollTop = 0;
   island.dataset.view = screen.view;
   island.dataset.issue = Boolean(issueText());
+  island.dataset.private = !visibleTitles();
+  island.dataset.intro = board.showTitles == null || board.demo;
   root.classList.toggle('nap', board.shortlist.length === 0 && !issueText());
   island.style.setProperty('--cols', Math.max(1, Math.min(board.shortlist.length, slots)));
-  if (screen.view === 'system') {
+  if (board.demo) {
+    content.innerHTML = quickView(screen.view === 'compact');
+  } else if (screen.view === 'diagnose') {
+    content.innerHTML = diagnosisView();
+  } else if (screen.view === 'confirm') {
+    content.innerHTML = confirmView(screen.restore);
+  } else if (screen.view === 'preview') {
+    content.innerHTML = previewView(screen.summary);
+  } else if (screen.view === 'system') {
     renderSystem(screen);
   } else if (noticeViews.includes(screen.view)) {
     content.innerHTML = renderNotices(screen);
@@ -341,7 +388,8 @@ function render(focusSelector, animate=false) {
     content.querySelector('#system-status').textContent = systemSummary();
     content.querySelector('[data-action=toggleTether]').setAttribute('aria-checked',String(!board.hideTether));
     content.querySelector('[data-action=toggleGreeting]').setAttribute('aria-checked',String(!board.muteGreeting));
-    content.querySelector('.save-error').hidden = !board.saveFailed;
+    content.querySelector('[data-action=toggleTitles]').setAttribute('aria-checked',String(board.showTitles === true));
+    content.querySelector('.summary-checks').innerHTML = checkRows(false);
   } else if (screen.view === 'detail') {
     content.innerHTML = detailView(lookup(screen.id));
   } else {
@@ -380,7 +428,31 @@ function adoptPending() {
   return true;
 }
 
-function receive(next, completions=0) {
+function stopReveal() {
+  if (!requestedReveal && !revealing) return;
+  revealing = requestedReveal = false;
+  pending = null;
+  if (board?.showTitles !== true) board?.tasks.forEach(t => { t.title = ''; });
+  send({type:'reveal',active:false});
+}
+
+function receive(next, completions=0, reveal=false) {
+  const allowed = reveal && requestedReveal && current().view !== 'compact' &&
+    next.showTitles === false && !next.demo && !next.titleChangePending && !next.storage;
+  if (next.showTitles !== true && !allowed) next.tasks.forEach(t => { t.title = ''; });
+  const modeChanged = !board || board.showTitles !== next.showTitles ||
+    board.titleChangePending !== next.titleChangePending || revealing !== allowed ||
+    board.demo !== next.demo || board.storage !== next.storage;
+  if (modeChanged) {
+    // Privacy transitions take priority over hover stability and drag capture.
+    pending = null;
+    cancelPull();
+    endGreeting();
+    revealing = requestedReveal = allowed;
+    if (board && !board.demo && next.demo && current().view !== 'compact') {
+      screens.splice(0,screens.length,{view:'overview'});
+    }
+  }
   if (drag) { pending = next; return; }
   // Don't move a new title under a pointer already targeting another task.
   // A read or resumed chat must update even if the pointer hasn't moved.
@@ -389,7 +461,7 @@ function receive(next, completions=0) {
   const order = b => current().view === 'list'
     ? b.tasks.filter(t => current().filter === 'all' || t.kind === current().filter).map(t => t.id)
     : b.shortlist.slice(0,slots);
-  if (board && hovering && next.health === board.health &&
+  if (!modeChanged && board && hovering && next.health === board.health &&
       next.locale === board.locale && next.language === board.language &&
       next.hideTether === board.hideTether && next.muteGreeting === board.muteGreeting &&
       !board.tasks.some(t => incoming.get(t.id)?.kind !== t.kind ||
@@ -412,12 +484,18 @@ function receive(next, completions=0) {
       delete screen.error;
     }
   }
+  if (screen.checking) {
+    screen.checking = false;
+    screen.checked = true;
+  }
   setBoard(next);
   render(document.hasFocus() ? focusKey() : undefined);
   greet(completions);
 }
 
 function rootView(view, focus=false) {
+  stopReveal();
+  if (board?.demo && view !== 'overview') send({type:'demo',active:false});
   cancelPull();
   adoptPending();
   screens.splice(0, screens.length, {view});
@@ -430,6 +508,7 @@ function rootView(view, focus=false) {
 }
 
 function goBack() {
+  stopReveal();
   adoptPending();
   if (screens.length > 1) {
     const prev = screens.pop();
@@ -451,9 +530,12 @@ function opened(result) {
   const {id, origin} = opening;
   opening = null;
   island.removeAttribute('aria-busy');
+  // The user may already be in another view or the next turn.
+  if (origin !== current() || (origin.view === 'detail' && origin.id !== id)) return;
   if (result === 'accepted') {
     rootView('compact');
-  } else if (origin === current()) {
+  } else if (lookup(id)) {
+    if (origin.view !== 'detail') stopReveal();
     if (origin.view === 'detail') origin.error = result;
     else screens.push({view:'detail', id, error:result, focus:`[data-open="${id}"]`});
     render('.launch', true);
@@ -469,21 +551,25 @@ island.addEventListener('click', event => {
     return;
   }
   const {action,task,open,filter,language} = button.dataset;
+  const clicked = lookup(open || task);
   const screen = current();
   rememberPosition();
   adoptPending();
+  if (['settings','more','diagnose','preview','reset','restore','demo','system'].includes(action) || task) stopReveal();
+  if (noticeViews.includes(action)) stopReveal();
   if (systemClick(button) || notificationClick(button)) return;
   if (open) {
-    if (opening) return;
+    if (opening || board.demo || !visibleTitles() || !clicked) return;
     opening = {id:open, origin:screen};
     island.setAttribute('aria-busy','true');
-    send({type:'open',id:open});
+    const unreadAt = clicked.kind === 'unread' && !clicked.keptUnread && !clicked.previous ? clicked.at : null;
+    send({type:'open',id:open,unreadAt});
   } else if (task) {
     const item = lookup(task);
     screens.push({view:'detail', id:task, focus:`[data-task="${task}"]`});
     render('[data-action=back]', true);
-    if (item?.kind === 'unread' && !item.keptUnread && island.querySelector('.detail')) {
-      send({type:'viewed', id:task});
+    if (clicked?.kind === 'unread' && item?.kind === 'unread' && clicked.at === item.at && !item.keptUnread && island.querySelector('.detail')) {
+      send({type:'viewed', id:task, at:item.at});
     }
   } else if (filter) {
     screen.filter = filter;
@@ -505,8 +591,51 @@ island.addEventListener('click', event => {
     const item = lookup(screen.id);
     if (item) send({type:'mark', id:item.id, read:item.kind === 'unread'});
   } else if (action === 'viewed') {
-    send({type:'viewed', id:screen.id});
+    const item = lookup(screen.id);
+    if (item) send({type:'viewed', id:item.id, at:item.at});
+  } else if (action === 'snooze') {
+    const item = lookup(screen.id);
+    if (item) send({type:'snooze', id:item.id, hidden:!item.snoozed});
+  } else if (action === 'reveal') {
+    if (revealing) {
+      stopReveal();
+      render('[data-action=reveal]');
+    } else {
+      requestedReveal = true;
+      send({type:'reveal',active:true});
+    }
+  } else if (['toggleTitles','showTitles','countsOnly'].includes(action)) {
+    const visible = action === 'showTitles' || (action === 'toggleTitles' && board.showTitles !== true);
+    stopReveal();
+    if (!visible) {
+      pending = null;
+      board.showTitles = false;
+      board.titleChangePending = true;
+      board.tasks.forEach(t => { t.title = ''; });
+      render('[data-action=toggleTitles]');
+    }
+    send({type:'titles', visible});
+  } else if (action === 'demo' || action === 'exitDemo') {
+    send({type:'demo',active:action === 'demo'});
+  } else if (action === 'simulate') {
+    screen.example = ((screen.example || 0) + 1) % 3;
+    render('[data-action=simulate]');
+  } else if (action === 'diagnose' || action === 'preview') {
+    screens.push({view:action,focus:'[data-action='+action+']',summary:action==='preview' ? redactedSummary() : null});
+    render('[data-action=back]', true);
+  } else if (action === 'reset' || action === 'restore') {
+    screens.push({view:'confirm',restore:action==='restore',focus:'[data-action='+action+']'});
+    render('[data-action=cancel]', true);
+  } else if (action === 'cancel') {
+    goBack();
+  } else if (action === 'confirm' && screen.view === 'confirm' && !recovering) {
+    recovering = true;
+    send({type:'recover',restore:screen.restore,confirmed:true});
+    goBack();
+  } else if (action === 'copy') {
+    copyPreview();
   } else if (action === 'refresh') {
+    screen.checking = true;
     send({type:'refresh'});
   } else if (action === 'overview' || action === 'compact') {
     rootView(action, true);
@@ -547,5 +676,11 @@ setInterval(() => {
   }
 }, 1000);
 new ResizeObserver(() => { if (board) measure(); }).observe(island);
+window.addEventListener('blur', () => {
+  if (revealing || requestedReveal) {
+    stopReveal();
+    render();
+  }
+});
 window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, system, silence});
 send({type:'ready',outline:kittenOutline()});

@@ -29,7 +29,7 @@
         <p class="eyebrow"><i></i> DESKTOP COMPANION &nbsp; &nbsp; / &nbsp; &nbsp; 交互与开发方案</p>
         <h1>黑猫值班<span>。</span></h1>
       </div>
-      <p>点一下常驻条，展开任务速览。<br>再点任务标题，回到那段对话。</p>
+      <p>点一下常驻条，展开任务速览。<br>允许显示标题后，点标题回到会话。</p>
     </div>
     <div class="stage">
       <div id="desk">
@@ -70,7 +70,7 @@
         <button data-try="settings">灵动岛设置</button>
         <button class="reset" data-try="reset">重置</button>
       </div>
-      <p id="hint" role="status">点击常驻条任意位置或下拉小猫展开。展开后，点标题模拟跳转，点状态查看详情。</p>
+      <p id="hint" role="status">演示已开启模拟标题。客户端首次使用默认隐藏标题，可在设置中更改。点状态看详情，点标题模拟跳转。</p>
     </div>
     <div class="tour">
       <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看第一个任务从常亮绿点切到呼吸蓝点。历史未读不能挡住正在运行的任务。</p></div></article>
@@ -93,12 +93,14 @@
       <tbody>
         <tr><td>任务执行中</td><td>常驻条、速览、筛选、列表和详情里的蓝点同步呼吸，每 2.4 秒一轮。详情保留计时和最近一步。</td><td>呼吸只表示正在执行。计数为零、数据源离线或系统开启减少动态效果时，蓝点静止。未读和已读标记始终静止。</td></tr>
         <tr><td>同一会话再次发消息</td><td>观察到新轮次开始，切换到呼吸蓝点并重置计时。当前详情跟随新轮次。</td><td>按会话先取最新一轮，再分配三列。普通旧结果退出当前列表，手动保留的旧轮次进入历史提醒。</td></tr>
-        <tr><td>同时有很多任务</td><td>预留一个位置给最新未读，其次按开始时间显示进行中，有空位再补未读。</td><td>区分线程和轮次。窄屏显示一或两列，超出的任务始终可从「更多」进入。</td></tr>
+        <tr><td>同时有很多任务</td><td>预留一个位置给最新未读，其次按开始时间显示进行中，有空位再补未读和待确认。</td><td>区分线程和轮次。窄屏显示一或两列，超出的任务始终可从「更多」进入。</td></tr>
+        <tr><td>首次连接与标题隐私</td><td>首屏隐藏真实标题，可选择只看数量、显示标题或体验示例。设置和托盘都能隐藏标题。</td><td>临时查看只在当前展开页生效，离开、失焦或收起立即隐藏。真实任务变化会结束示例，示例不写入阅读标记。</td></tr>
         <tr><td>点击收起的常驻条</td><td>点爪印、状态、标题或留白都只展开任务速览。Enter 和空格也可以展开。</td><td>收起时整条只有一个按钮。此操作保留所有未读，不会跳转或打开详情。「更多」位于展开后的右上方。</td></tr>
-        <tr><td>展开后点击任务标题</td><td>立即将该轮已结束的结果记为已读，同时请求打开对应会话。</td><td>跳转失败保留本地详情和重试。手动保留的未读优先级更高。链接定位到会话，无法保证滚到某条历史消息。</td></tr>
-        <tr><td>展开后点击状态或摘要</td><td>在岛内打开完整标题、用时与结果。打开已结束的结果自动标为已读。</td><td>只展开面板、停留在详情或播放问候都不会消耗未读。若正在看的任务刚完成，可点「已完成」确认查看。</td></tr>
+        <tr><td>展开后点击任务标题</td><td>确认打开目标会话后，再清除点击时该轮已有的普通未读。</td><td>无效、未安装、失败或未确认均保留提醒，可在详情重试。手动保留未读、点击后才完成的结果和新轮次不受影响。</td></tr>
+        <tr><td>展开后点击状态或摘要</td><td>在岛内打开用时与结果，隐藏标题时使用任务编号。主动查看自动清除本轮普通未读。</td><td>只展开面板、停留在详情或播放问候都不会消耗未读。若正在看的任务刚完成，可点「已完成」确认查看。</td></tr>
         <tr><td>手动改回未读</td><td>详情提示「已手动保留未读」。重启和再次打开都保留。</td><td>新一轮有独立读态。若旧结果仍待处理，「更多」显示提示点，历史轮次以「历史」区分。点「标为已读」解除。</td></tr>
-        <tr><td>失败、中断、日志断线</td><td>失败和中断都保留结果状态。数据断开时显示最后一次同步和重试入口。</td><td>不因进程退出或超时假定任务成功。启动、掉线恢复、历史结果和阅读状态切换都不触发完成问候。</td></tr>
+        <tr><td>30 分钟没有进展或终态未知</td><td>显示空心黄圈和「待确认」，在详情查看最近活动，可从速览暂时隐藏。</td><td>不假报失败或完成。在「更多」可以恢复速览，新进展、迟到结果和新轮次会自动更新。</td></tr>
+        <tr><td>失败、中断、日志断线</td><td>速览和列表同时显示执行结果与阅读状态。数据断开时显示最后一次同步和重试入口。</td><td>不因进程退出或超时假定任务成功。启动、掉线恢复、历史结果和阅读状态切换都不触发完成问候。</td></tr>
       </tbody>
     </table></div>
     <p class="callout"><strong>读取边界</strong> 每两秒检查本地任务。首次连接以前结束的任务视为历史。已读和手动提醒只保存在 Disland，点击标题会让 Codex 自己打开会话。浮窗不发送消息，也不替用户开始下一轮。</p>
@@ -149,7 +151,7 @@
       <div class="dark-intro">
         <p class="eyebrow">NEKO &nbsp; / &nbsp; 2.0 s</p>
         <h3>跑来挥一下爪，<br>把空间留还给你。</h3>
-        <p>点齿轮选择「跟随系统」「简体中文」或「English」，也可以分别开关拉绳与完成问候。客户端会同步右键菜单，重启保留设置。演示可切换到<a href="?lang=en#try">英文样例</a>或<a href="?lang=zh-CN#try">中文样例</a>。</p>
+        <p>点齿轮选择「跟随系统」「简体中文」或「English」，也可分别开关任务标题、拉绳与完成问候。在「本地诊断与恢复」查看会话目录、标题索引、日志格式与配置，预览脱敏摘要，或备份后重置。客户端会同步右键菜单，重启保留设置。演示可切换到<a href="?lang=en#try">英文样例</a>或<a href="?lang=zh-CN#try">中文样例</a>。</p>
       </div>
       <div class="beats">
         <div><time>0 — 480 ms</time><p><strong>跑入</strong>呼吸蓝点换成常亮绿点，小猫从左侧跑入，轻轻点头。只在收起状态，且确实观察到本轮由运行转为成功时出现。</p></div>
@@ -169,18 +171,18 @@
     <div class="section-head">
       <p class="eyebrow">03 &nbsp;/&nbsp; WINDOWS &amp; RUST</p>
       <h2>从任务标题回到会话</h2>
-      <p>面板只提交本地任务标识。Rust 核对会话，再请求系统打开。若桌面端只被唤醒却停在旧页面，客户端会再检查一次实际显示的会话。</p>
+      <p>面板提交任务标识，普通未读附上本轮结束时间。Rust 核对会话，再请求系统打开。若桌面端只被唤醒却停在旧页面，客户端会再检查一次实际显示的会话。</p>
     </div>
     <div class="pipeline">
-      <article><span>01</span><h3>读取与排序</h3><p>工作线程增量读取索引和事件文件，按会话及轮次合并。只将变化后的快照发到窗口。保存基线、阅读标记、语言和两个小猫开关，界面只展示标题、状态和操作类别。</p><code>source.rs → engine.rs → model.rs</code></article>
+      <article><span>01</span><h3>读取与排序</h3><p>工作线程增量读取索引和事件文件，按会话及轮次合并。只将变化后的快照发到窗口。保存基线、阅读标记、语言和显示偏好。仅在用户选择显示时向界面传递任务标题。</p><code>source.rs → engine.rs → model.rs</code></article>
       <article><span>02</span><h3>验证与唤起</h3><p>只为当前快照中的有效编号构造 <a href="https://learn.chatgpt.com/docs/app/commands">OpenAI 本地会话链接</a>，不接收网页传入的地址、脚本或指令。独立线程调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw">Windows Shell</a>，点击期间抑制重复请求。</p><code>codex://threads/&lt;thread-id&gt;</code></article>
       <article><span>03</span><h3>确认与恢复</h3><p>核对官方应用包与前台窗口，在<a href="https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading">独立的 UI 自动化线程</a>检查工具栏。需要时仅调用唯一匹配的侧栏按钮并再次确认。用户切换应用后停止跟进。</p><code>desktop/links.rs → client.rs</code></article>
     </div>
-    <p class="callout"><strong>不确定时保留详情</strong> 同名会话仅在能识别唯一正在处理的目标时尝试侧栏定位。若项目折叠、标题改名、缺少协议、界面升级或无法确认目标，显示本地详情和重试按钮。可先在 Codex 展开对应项目再试。跳转不会输入文字、发送消息或改动剪贴板。</p>
+    <p class="callout"><strong>不确定时保留提醒和详情</strong> 同名会话仅在能识别唯一正在处理的目标时尝试侧栏定位。若项目折叠、标题改名、缺少协议、界面升级或无法确认目标，显示本地详情和重试按钮。可先在 Codex 展开对应项目再试。跳转不会输入文字、发送消息或改动剪贴板。</p>
 
     <h3 class="subhead">收起用纯黑，展开用深灰分层</h3>
     <p class="explain">收起时沿用 <a href="https://developer.apple.com/design/human-interface-guidelines/live-activities">Apple 实时活动</a>的紧凑表现，44 像素高的面板保持纯黑。速览、任务列表、详情、设置和临时问候参考 <a href="https://developer.apple.com/design/human-interface-guidelines/dark-mode">iOS 深色浮层</a>。面板底色为石墨灰 #1C1C1E，任务组为 #2C2C2E，按下和选中状态更亮。关掉面板或问候离开后恢复纯黑。</p>
-    <p class="explain">「更多」使用<a href="https://developer.apple.com/design/human-interface-guidelines/segmented-controls">分段控件</a>切换全部、未读和进行中，列表分隔线对齐标题左侧。设置用<a href="https://developer.apple.com/design/human-interface-guidelines/color">分组背景</a>承载两个独立开关，点击整行即可切换。选择不透明底色，在亮色网页或复杂壁纸上都能看清文字。颜色是 Disland 在 Windows 上的设计取值。</p>
+    <p class="explain">「更多」使用<a href="https://developer.apple.com/design/human-interface-guidelines/segmented-controls">分段控件</a>切换全部、未读、进行中和待确认，列表分隔线对齐标题左侧。设置用<a href="https://developer.apple.com/design/human-interface-guidelines/color">分组背景</a>承载语言、隐私、小猫、通知和诊断入口，点击整行即可切换。选择不透明底色，在亮色网页或复杂壁纸上都能看清文字。颜色是 Disland 在 Windows 上的设计取值。</p>
     <p class="explain">参考 <a href="https://developer.apple.com/documentation/swiftui/roundedcornerstyle">SwiftUI 的连续曲率圆角</a>，用指数为 2.5 的超椭圆衔接直边。收起和展开的过渡区分别宽 23 和 29 个逻辑像素，对角线留白近似原来半径 19 和 24 像素的圆弧。按当前像素密度，每行取 32 个位置计算覆盖率，左右复用同一份透明度。只处理轮廓，标题与计时器保持原有清晰度。</p>
     <h3 class="subhead">历史版本的圆角与快拉对照</h3>
     <div class="comparison">
@@ -207,7 +209,7 @@
     <div class="milestones">
       <article>
         <div class="stage-id"><span>优先 01</span><small>2 – 3 人日</small></div>
-        <div><h3>跳转可靠性与兼容性</h3><p>增加本地诊断页，分开显示数据源、协议注册、客户端匹配、会话确认四项。诊断只记录状态和耗时。验证客户端冷启动、多窗口、折叠项目和新旧版本。若后续获得原生确认接口，先替换侧栏确认层。</p><p><b>验收</b> 同名无法区分时不点击任何候选。打开中切换其他应用，不再抢回焦点。连续点三次仍只有一次跳转。错误页可重试。</p></div>
+        <div><h3>跳转可靠性与兼容性</h3><p>后续可扩展本地诊断页，分开显示数据源、协议注册、客户端匹配、会话确认四项。诊断只记录状态和耗时。验证客户端冷启动、多窗口、折叠项目和新旧版本。若后续获得原生确认接口，先替换侧栏确认层。</p><p><b>验收</b> 同名无法区分时不点击任何候选。打开中切换其他应用，不再抢回焦点。连续点三次仍只有一次跳转。错误页可重试。</p></div>
       </article>
       <article>
         <div class="stage-id"><span>优先 02</span><small>3 – 4 人日</small></div>
@@ -215,7 +217,7 @@
       </article>
       <article>
         <div class="stage-id"><span>优先 03</span><small>2 – 3 人日</small></div>
-        <div><h3>专注时段与演示隐私</h3><p>在托盘增加「安静 30 分钟」和「隐藏标题」。安静时保留状态变化、关闭完成问候。隐私模式只显示数量和图标，同步隐藏悬停、辅助功能名称及托盘文字中的标题。先由用户手动开启。</p><p><b>验收</b> 休眠恢复仍按正确时间结束静音，不补播旧问候。隐私模式下使用模拟敏感标题检查截图、界面树和工具提示。</p></div>
+        <div><h3>专注时段</h3><p>托盘已能立即隐藏标题。后续可增加「安静 30 分钟」，安静时保留状态变化、关闭完成问候。</p><p><b>验收</b> 休眠恢复仍按正确时间结束静音，不补播旧问候。验证安静时段不影响标题隐私。</p></div>
       </article>
       <article>
         <div class="stage-id"><span>交互 04</span><small>2 – 4 人日</small></div>
@@ -238,7 +240,7 @@
     <div class="checks">
       <label><input type="checkbox"><span><b>再次运行</b>连续模拟完成三次，展开速览，确认「进行中 0」静止。再在原会话发一条消息，蓝点应恢复呼吸，详情从零重新计时。</span></label>
       <label><input type="checkbox"><span><b>已读与手动提醒</b>点常驻条展开，确认未读仍在。点绿点、标回未读、重新打开。提醒应保留。再开启一轮，检查「更多」里的历史提醒和当前运行状态。</span></label>
-      <label><input type="checkbox"><span><b>真实会话</b>在 Codex 打开别的页面并最小化，然后点岛上的标题。核对项目与目标会话，确认没有发出消息。</span></label>
+      <label><input type="checkbox"><span><b>真实会话</b>在 Codex 打开别的页面并最小化，然后点岛上的标题。核对项目与目标会话，确认没有发出消息。未确认时检查未读提醒仍在。</span></label>
       <label><input type="checkbox"><span><b>快速往返</b>连续下拉过界再拉回，分别在不足阈值、超过阈值和按 Esc 后松手。每次最多切换一次，猫和绳子保持完整。</span></label>
       <label><input type="checkbox"><span><b>位置与穿透</b>对比浅色和深色桌面，点击左右弧线外侧、小猫两侧和归位后的空白区域。再换一台不同缩放的显示器。</span></label>
       <label><input type="checkbox"><span><b>安静运行</b>开启完成问候，在其他应用输入时等待任务完成。检查焦点、全屏避让、重启保留和退出清理。</span></label>
