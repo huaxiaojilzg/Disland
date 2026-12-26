@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="obsidian">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Disland · Codex 任务预览</title>
+<style>
+  :root {
+    font: 15px/1.45 "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+    --surface: linear-gradient(155deg, #30323af7, #17191ff7);
+    --text:#fafbff; --muted:#c3c6ce; --line:#ffffff30; --hover:#ffffff14;
+    --green:#70eda7; --blue:#42c1ff; --chip:#ffffff20;
+  }
+  [data-theme=cloud] {
+    --surface:linear-gradient(145deg,#fffffff5,#e2e8ffeb);
+    --text:#1e2030; --muted:#505362; --line:#1f315129; --hover:#ffffff85;
+    --green:#06663c; --blue:#065d9e; --chip:#1f315118;
+  }
+  [data-theme=aurora] {
+    --surface:radial-gradient(ellipse at 85% -30%,#27998d90,transparent 65%),
+      linear-gradient(145deg,#37216cfa,#152144fa 35%,#253768f7 63%,#125067f7);
+    --muted:#d1ddfa; --green:#73ffc9; --blue:#85dfff;
+  }
+  [data-theme=dusk] {
+    --surface:radial-gradient(ellipse 95% 30% at 10% 110%,#dd70526e 68%,transparent 70%),
+      linear-gradient(153deg,#ffe8ebf2,#ffd5bdf5 75%,#ffcabef5);
+    --text:#421e20; --muted:#724038; --line:#74251530; --hover:#ffffff54;
+    --green:#006242; --blue:#8a3010; --chip:#81301a16;
+  }
+  * { box-sizing:border-box }
+  body { background:#c8cedd; color:#142136; margin:0; min-height:100dvh; display:flex; flex-direction:column }
+  body::before { content:""; position:fixed; inset:-15% 0 -10%; background:center / cover url("../desktop.png"); z-index:-1 }
+  button,select { font:inherit; color:inherit; border:none; background:none; border-radius:10px; padding:0; cursor:pointer }
+  button, .inline { display:inline-flex; justify-content:center; align-items:center; gap:8px }
+  button:hover:not(:disabled) { background:var(--hover) }
+  button:focus-visible, select:focus-visible { outline:2px solid #219aff; outline-offset:-2px }
+  button:disabled { opacity:.48; cursor:default }
+  svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+  .brand svg { color:var(--blue); width:1.45em; height:1.45em; stroke-width:2.7 }
+  main { flex:1; display:flex; justify-content:center; align-items:flex-start; padding:14px 10px 28px }
+  #island {
+    --cols:3; max-width:100%; min-width:0; border-radius:27px; padding:12px 18px 16px;
+    color:var(--text); background:var(--surface); backdrop-filter:blur(25px);
+    box-shadow:inset 0 1px 2px #ffffff70, inset 0 0 0 1px #ffffff26, 0 12px 32px #101c3430, 0 1px 6px #1113;
+    transition:width .24s cubic-bezier(.2,.8,.2,1);
+  }
+  #island[data-view=compact] { width:calc(174px + 158px * var(--cols)); padding:4px 10px; border-radius:25px }
+  [data-view=overview] { width:max(490px, 60px + 234px * var(--cols)) }
+  [data-view=list] { width:526px }
+  [data-view=detail] { width:414px }
+  .bar, .compact, .counts, .filters, .meta { display:flex; align-items:center; gap:12px }
+  .bar { padding-bottom:10px; border-bottom:1px solid var(--line); font-size:17px; font-weight:600 }
+  [data-view=list] .bar { border:0; padding-bottom:6px }
+  .brand { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; font-weight:600 }
+  .counts, .filters, .meta, .more { font-weight:500; font-size:14px }
+  .counts { margin-left:8px; color:var(--muted); gap:16px }
+  .stretch { flex:1 }
+  .icon { width:32px; height:32px; flex:none; border-radius:50% }
+  .bar .more, .chip { padding:5px 12px; border-radius:18px; background:var(--chip); box-shadow:inset 0 0 0 1px var(--line) }
+  .more { gap:4px; white-space:nowrap; flex:none }
+  .more svg, .entry svg { width:14px; height:14px }
+  .mark { flex:none; display:inline-block; vertical-align:middle }
+  .unread { color:var(--green) }
+  .running { color:var(--blue) }
+  .read, .muted, time { color:var(--muted) }
+  .mark.unread { background:var(--green); border-radius:50%; width:10px; height:10px }
+  .mark.running {
+    width:16px; height:16px; border-radius:50%; border:3px solid var(--line);
+    border-top-color:var(--blue); border-right-color:var(--blue); animation:spin 1.25s linear infinite;
+  }
+  @keyframes spin { to { transform:rotate(360deg) } }
+  .clip { display:block; max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .columns { display:grid; grid-template-columns:repeat(var(--cols),minmax(0,1fr)); align-items:stretch }
+  .columns button { position:relative; min-width:0 }
+  .columns button+button::before, .compact .columns::before, .compact .columns::after {
+    content:""; position:absolute; width:1px; background:var(--line); inset:12% auto 12% 0;
+  }
+  .compact { gap:6px }
+  .compact button { height:36px; padding:0 7px; border-radius:18px }
+  .compact .columns { flex:1; min-width:0; position:relative; font-size:14px }
+  .compact .columns::after { left:auto; right:0 }
+  .compact .more { color:var(--muted) }
+  .compact .more svg { transform:rotate(90deg) }
+  .cards { margin:10px -5px -4px }
+  .cards button { flex-direction:column; align-items:flex-start; gap:10px; padding:10px 17px; text-align:left }
+  .cards strong { font-size:19px; font-weight:600 }
+  .meta { gap:10px }
+  .meta time { padding-left:10px; border-left:1px solid var(--line); line-height:1.1 }
+  .empty { margin:18px 0; text-align:center; color:var(--muted); font-size:14px }
+  .compact .empty { flex:1; margin:0 }
+  .filters { padding:5px 0 11px; gap:6px; border-bottom:1px solid var(--line) }
+  .filters button { height:32px; padding:0 14px; border-radius:18px }
+  [aria-pressed=true] { background:var(--chip); box-shadow:inset 0 0 0 1px var(--line) }
+  .entries { margin-top:6px; max-height:clamp(105px, 100dvh - 220px, 368px); overflow:auto; scrollbar-width:thin }
+  .entry {
+    display:grid; grid-template-columns:20px minmax(0,1fr) 56px 81px 16px; gap:10px;
+    text-align:left; align-items:center; width:100%; min-height:49px; padding:5px 6px; font-size:16px;
+  }
+  .entry .mark { justify-self:center }
+  .entry time, .entry .status { text-align:right; font-size:14px }
+  .entry.read-row { color:var(--muted) }
+  .entry.read-row svg, .entry svg:last-child { color:var(--muted) }
+  .detail { padding:14px 5px 6px }
+  h2 { font-size:21px; margin:0 0 10px; overflow-wrap:anywhere }
+  .detail p { font-size:15px; margin:16px 0; color:var(--muted); overflow-wrap:anywhere }
+  .detail .unread svg { width:20px; height:20px }
+  .detail .chip { display:flex; margin-left:auto; font-size:14px }
+  .track { height:5px; background:var(--line); border-radius:10px; margin:29px 0 10px; overflow:hidden }
+  .track::before { display:block; content:""; height:100%; width:70%; background:linear-gradient(90deg,transparent,var(--blue),transparent); animation:sweep 2s ease-in-out infinite alternate }
+  @keyframes sweep { from { translate:-50% } to { translate:90% } }
+  footer {
+    display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 20px;
+    border-top:1px solid #ffffff90; background:#f1f6ffda; backdrop-filter:blur(25px); font-size:14px;
+  }
+  footer .brand { font-size:17px; letter-spacing:-.4px }
+  footer .brand::before { content:""; width:28px; height:13px; border-radius:9px; background:#1c2437; box-shadow:inset -5px 0 #357fff }
+  footer .brand small { color:#515f75; font-weight:400; font-size:12px }
+  footer label { display:flex; align-items:center; gap:6px }
+  footer button, footer select { height:36px; padding:0 12px; background:#ffffff94; box-shadow:0 1px 2px #1111 }
+  footer button:hover:not(:disabled), footer select:hover { background:white }
+  #finish { color:white; background:#185ea9 }
+  #finish:hover:not(:disabled) { background:#124e8f }
+  #feedback { font-size:13px; color:#3e4c60; text-align:center; flex:1 }
+  @media(max-width:940px) {
+    footer { justify-content:center; flex-wrap:wrap }
+    footer .brand { display:none }
+    #feedback { order:1; flex-basis:100% }
+    .entries { max-height:clamp(100px, 100dvh - 254px, 368px) }
+  }
+  @media(max-width:520px) {
+    .bar { gap:5px; font-size:15px }
+    #island:not([data-view=compact]) { padding:11px 12px 14px }
+    .bar .brand { gap:4px }
+    .counts { order:4; margin:0; width:100%; padding:4px 5px 0; font-size:13px }
+    .bar { flex-wrap:wrap }
+    .cards button { padding:9px 13px }
+    .compact .brand span { display:none }
+    .compact { gap:2px }
+    .compact .more { padding-inline:3px }
+    .filters { gap:3px }
+    .filters button { padding:0 8px; font-size:13px; gap:5px }
+    .entry { grid-template-columns:16px minmax(0,1fr) auto 64px; padding:4px 2px; font-size:14px; gap:6px }
+    .entry time, .entry .status { font-size:12px }
+    .entry svg:last-child { display:none }
+    .entries { max-height:clamp(92px, 100dvh - 268px, 332px) }
+    footer { gap:6px; padding:8px 6px; font-size:13px }
+    footer label span { display:none }
+    footer button, footer select { padding:0 6px }
+    #feedback { font-size:12px }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    *, *::before { animation:none !important; transition:none !important }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section id="island" aria-label="Codex 任务" tabindex="-1"></section>
+</main>
+<footer aria-label="模拟预览控制栏">
+  <div class="brand">Disland <small>模拟预览</small></div>
+  <label><span>样例</span>
+    <select id="sample" aria-label="切换样例">
+      <option value="normal">混合任务</option>
+      <option value="busy">仅进行中</option>
+      <option value="few">两条未读</option>
+      <option value="long">长标题</option>
+      <option value="empty">空列表</option>
+    </select>
+  </label>
+  <button id="finish">模拟完成</button>
+  <button id="reset">重置</button>
+  <span id="feedback" role="status"></span>
+  <label><span>主题</span>
+    <select id="theme" aria-label="切换主题">
+      <option value="obsidian">曜石</option>
+      <option value="cloud">云白</option>
+      <option value="aurora">极光</option>
+      <option value="dusk">暮霞</option>
+    </select>
+  </label>
+</footer>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const island = $('#island');
+  const statusName = {unread:'未读', running:'进行中', read:'已读'};
+  const paths = {
+    term: 'm4 6 8 6-8 6m10 0h7', up: 'm5 15 7-7 7 7', arrow: 'm9 6 6 6-6 6',
+    back: 'M20 12H4m7-7-7 7 7 7', read: 'm4 13 5 5L20 6',
+    done: 'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0m-14 0 3 3 5-6'
+  };
+  function icon(name) {
+    return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>';
+  }
+  function mark(kind) {
+    return kind === 'read' ? icon('read') : '<i class="mark ' + kind + '" aria-hidden="true"></i>';
+  }
+
+  // 所有标题、摘要和计时都来自本页样例，秒数相对于重置时刻。
+  const examples = [
+    {id:1, title:'修复登录超时', kind:'unread', at:-60, note:'登录测试通过'},
+    {id:2, title:'更新接口文档', kind:'unread', at:-480, note:'已补充请求与响应示例'},
+    {id:3, title:'优化搜索体验', kind:'running', at:-138, note:'正在运行测试', result:'搜索测试通过'},
+    {id:4, title:'补齐单元测试', kind:'running', at:-342, note:'正在编写用例', result:'新增用例全部通过'},
+    {id:5, title:'整理主题配置', kind:'running', at:-726, note:'正在校验配色', result:'四款主题校验通过'},
+    {id:6, title:'调整窗口圆角', kind:'read', at:-1080, note:'已统一窗口圆角'}
+  ];
+  let tasks, epoch, historyStack;
+  const current = () => historyStack.at(-1);
+  const seconds = () => (Date.now() - epoch) / 1000;
+  const byKind = kind => tasks.filter(t => t.kind === kind).sort((a,b) => b.at - a.at || a.id - b.id);
+  const columns = () => innerWidth >= 720 ? 3 : innerWidth >= 520 ? 2 : 1;
+
+  function startSample() {
+    const sample = $('#sample').value;
+    tasks = examples.map(t => ({...t}));
+    if (sample === 'busy') tasks = byKind('running');
+    if (sample === 'few') tasks = byKind('unread');
+    if (sample === 'empty') tasks = [];
+    if (sample === 'long') tasks[0].title = '修复登录超时后切换工作区并再次打开项目时出现的重复身份验证提示';
+    epoch = Date.now();
+    historyStack = [{view:'overview'}];
+    render();
+    feedback('点标题查看详情，点「更多」筛选任务');
+  }
+
+  // 首位保留最新未读，其他位置先放运行中任务，再用未读补齐。
+  function shortlist() {
+    const unread = byKind('unread');
+    return [...unread.slice(0,1), ...byKind('running'), ...unread.slice(1)].slice(0,columns());
+  }
+  function formattedTime(task) {
+    const s = Math.max(0, Math.floor(seconds() - task.at));
+    if (task.kind === 'running') {
+      return String(Math.floor(s / 60)).padStart(2,'0') + ':' + String(s % 60).padStart(2,'0');
+    }
+    return s < 60 ? '刚刚' : Math.floor(s / 60) + ' 分钟前';
+  }
+  function time(task) {
+    return '<time data-clock="' + task.id + '">' + formattedTime(task) + '</time>';
+  }
+  function feedback(message) {
+    $('#feedback').textContent = message;
+  }
+
+  const back = `<button class="icon" data-action="back" aria-label="返回">${icon('back')}</button>`;
+  const collapse = `<button class="icon" data-action="compact" aria-label="收起">${icon('up')}</button>`;
+  const more = `<button class="more" data-action="more">更多${icon('arrow')}</button>`;
+  const brand = `<span class="brand">${icon('term')}Codex 任务</span>`;
+  const header = `<div class="bar">${back}${brand}<span class="stretch"></span>${collapse}</div>`;
+
+  function badge(kind) {
+    return `<span class="inline">${mark(kind)}${statusName[kind]} ${byKind(kind).length}</span>`;
+  }
+  function meta(t, detail=false) {
+    const completed = detail && t.kind !== 'running';
+    const symbol = completed ? icon('done') : mark(t.kind);
+    const label = completed ? '已完成' : statusName[t.kind];
+    return `<span class="meta">
+      <span class="inline ${completed ? 'unread' : t.kind}">${symbol}${label}</span>${time(t)}
+    </span>`;
+  }
+
+  function taskButton(t, content, style='') {
+    return `<button class="${style}" data-task="${t.id}" title="${t.title}" aria-label="${statusName[t.kind]}，${t.title}">${content}</button>`;
+  }
+  function quickView(compact) {
+    const shown = shortlist();
+    const items = shown.map(t => taskButton(t, compact
+      ? `${mark(t.kind)}<span class="clip">${t.title}</span>`
+      : `<strong class="clip">${t.title}</strong>${meta(t)}<span class="clip muted">${t.note}</span>`
+    )).join('');
+    const content = shown.length
+      ? `<div class="columns ${compact ? '' : 'cards'}">${items}</div>`
+      : `<div class="empty">${tasks.length ? '任务已全部查看' : '暂无任务'}</div>`;
+    if (compact) {
+      return `<div class="compact">
+        <button data-action="overview" class="brand" aria-label="展开任务速览">${icon('term')}<span>Codex</span></button>
+        ${content}${more}</div>`;
+    }
+    return `<div class="bar">${brand}
+      <div class="counts">${badge('unread')}${badge('running')}</div>
+      <span class="stretch"></span>${more}${collapse}
+    </div>${content}`;
+  }
+  function listView(filter) {
+    const ordered = [...byKind('unread'), ...byKind('running'), ...byKind('read')];
+    const rows = ordered.filter(t => filter === 'all' || t.kind === filter);
+    const tabs = ['all','unread','running'].map(kind => {
+      const title = kind === 'all' ? '全部 ' + tasks.length : badge(kind);
+      return `<button data-filter="${kind}" aria-pressed="${kind === filter}">${title}</button>`;
+    });
+    const entries = rows.map(t => taskButton(t, `${mark(t.kind)}
+        <span class="clip">${t.title}</span><span class="status ${t.kind}">${statusName[t.kind]}</span>
+        ${time(t)}${icon('arrow')}`, 'entry ' + t.kind + '-row'));
+    const empty = {all:'暂无任务', unread:'没有未读结果', running:'暂无进行中的任务'};
+    return `${header}<div class="filters" role="group" aria-label="状态筛选">${tabs.join('')}</div>
+      <div class="entries">${entries.join('') || `<div class="empty">${empty[filter]}</div>`}</div>`;
+  }
+  function detailView(t) {
+    const action = t.kind === 'running'
+      ? '<div class="track"></div>'
+      : `<button class="chip" data-action="toggle">${t.kind === 'read' ? '标为未读' : '标为已读'}</button>`;
+    return `${header}<div class="detail"><h2>${t.title}</h2>${meta(t,true)}<p>${t.note}</p>${action}</div>`;
+  }
+
+  function render(focusSelector) {
+    const screen = current();
+    island.dataset.view = screen.view;
+    island.style.setProperty('--cols', Math.max(1,shortlist().length));
+    if (screen.view === 'list') {
+      island.innerHTML = listView(screen.filter);
+      $('.entries').scrollTop = screen.scroll || 0;
+    } else if (screen.view === 'detail') {
+      island.innerHTML = detailView(tasks.find(t => t.id === screen.id));
+    } else {
+      island.innerHTML = quickView(screen.view === 'compact');
+    }
+    $('#finish').disabled = !tasks.some(t => t.kind === 'running');
+    if (focusSelector) {
+      const target = $(focusSelector) || island.querySelector('[aria-pressed=true],button');
+      target.focus({preventScroll:true});
+    }
+  }
+
+  function goBack() {
+    if (historyStack.length < 2) return;
+    const prev = historyStack.pop();
+    render(prev.focus);
+  }
+  function setRoot(view) {
+    historyStack = [{view}];
+    render(view === 'compact' ? '[data-action=overview]' : '[data-action=more]');
+  }
+
+  island.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {action, task, filter} = button.dataset;
+    const screen = current();
+    if (task) {
+      const item = tasks.find(t => t.id === Number(task));
+      if (screen.view === 'list') screen.scroll = $('.entries').scrollTop;
+      const wasUnread = item.kind === 'unread';
+      if (wasUnread) item.kind = 'read';
+      historyStack.push({view:'detail', id:item.id, focus:`[data-task="${task}"]`});
+      render('[data-action=back]');
+      if (wasUnread) feedback(`已查看结果，还剩 ${byKind('unread').length} 条未读`);
+    } else if (filter) {
+      screen.filter = filter;
+      screen.scroll = 0;
+      render(`[data-filter="${filter}"]`);
+    } else if (action === 'more') {
+      historyStack.push({view:'list', filter:'all', focus:'[data-action=more]'});
+      render('[data-filter=all]');
+    } else if (action === 'back') {
+      goBack();
+    } else if (action === 'toggle') {
+      const item = tasks.find(t => t.id === screen.id);
+      item.kind = item.kind === 'read' ? 'unread' : 'read';
+      render('[data-action=toggle]');
+      feedback(`已标为${statusName[item.kind]}，当前 ${byKind('unread').length} 条未读`);
+    } else if (action) {
+      setRoot(action);
+    }
+  });
+  $('main').addEventListener('click', e => {
+    if (e.target === $('main') && current().view !== 'compact') setRoot('compact');
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.target.matches('select')) return;
+    if (historyStack.length > 1) goBack();
+    else if (current().view !== 'compact') setRoot('compact');
+  });
+
+  $('#theme').onchange = e => { document.documentElement.dataset.theme = e.target.value; };
+  $('#reset').onclick = startSample;
+  $('#sample').onchange = startSample;
+  $('#finish').onclick = () => {
+    const screen = current();
+    const active = byKind('running');
+    const t = active.find(t => t.id === screen.id) || active[0];
+    if (!t) return;
+    if (screen.view === 'list') screen.scroll = $('.entries').scrollTop;
+    t.kind = 'unread';
+    t.at = seconds();
+    t.note = t.result;
+    render();
+    feedback(`「${t.title}」已完成，当前 ${byKind('unread').length} 条未读`);
+  };
+  let slots = columns();
+  window.addEventListener('resize', () => {
+    if (slots === columns()) return;
+    slots = columns();
+    if (['overview','compact'].includes(current().view)) render();
+  });
+  setInterval(() => {
+    if (document.hidden) return;
+    for (const clock of island.querySelectorAll('time')) {
+      const t = tasks.find(t => t.id === Number(clock.dataset.clock));
+      clock.textContent = formattedTime(t);
+    }
+  },1000);
+  startSample();
+</script>
+</body>
+</html>

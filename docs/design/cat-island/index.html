@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Disland · 黑猫值班 | Windows 灵动岛交互与开发方案</title>
+<link rel="stylesheet" href="plan.css">
+</head>
+<body>
+<header class="mast">
+  <div class="site">
+    <a class="wordmark" href="#top" aria-label="Disland 返回顶部">
+      <svg width="44" height="31" viewBox="0 0 44 31" aria-hidden="true">
+        <path fill="#171827" d="M2 16Q2 12 6 10L7 3Q7 0 10 2L16 8H28L34 2Q37 0 37 3L38 10Q43 13 42 20Q42 29 32 29H12Q2 29 2 18Z"/>
+        <ellipse cx="14" cy="17.5" rx="2.6" ry="4" fill="#32eaff"/><ellipse cx="30" cy="17.5" rx="2.6" ry="4" fill="#61faad"/>
+        <path d="M19 19Q20 22 22 19Q24 22 25 19" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+      Disland
+    </a>
+    <nav aria-label="章节"><a href="#try">试用</a><a href="#rules">状态规则</a><a href="#motion">拉绳与动效</a><a href="#roadmap">开发路线</a><a href="#verify">验收</a></nav>
+    <span class="version">Windows &nbsp; / &nbsp; 0.2.5</span>
+  </div>
+</header>
+<main class="site" id="top">
+  <section class="hero" id="try">
+    <div class="intro">
+      <div>
+        <p class="eyebrow"><i></i> DESKTOP COMPANION &nbsp; &nbsp; / &nbsp; &nbsp; 交互与开发方案</p>
+        <h1>黑猫值班<span>。</span></h1>
+      </div>
+      <p>点一下常驻条，展开任务速览。<br>再点任务标题，回到那段对话。</p>
+    </div>
+    <div class="stage">
+      <div id="desk">
+        <svg class="landscape" viewBox="0 0 1320 500" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="#584c94"/><stop offset=".48" stop-color="#ada3ed"/><stop offset=".88" stop-color="#ebc5dc"/><stop offset="1" stop-color="#ffd4b4"/>
+            </linearGradient>
+            <radialGradient id="glow"><stop stop-color="#fff6eb" stop-opacity=".68"/><stop offset="1" stop-color="#f9d1ea" stop-opacity="0"/></radialGradient>
+            <linearGradient id="ridge" x2=".1" y2="1"><stop stop-color="#514c96"/><stop offset="1" stop-color="#292759"/></linearGradient>
+            <linearGradient id="near"><stop stop-color="#212144"/><stop offset="1" stop-color="#434181"/></linearGradient>
+          </defs>
+          <path fill="url(#sky)" d="M0 0H1320V500H0Z"/>
+          <circle fill="url(#glow)" cx="1080" cy="291" r="310"/>
+          <circle fill="#fff6e3" cx="1080" cy="291" r="31"/>
+          <g fill="#f6f3ff" opacity=".83">
+            <circle cx="183" cy="268" r="2.4"/><circle cx="525" cy="334" r="1.8"/><circle cx="1157" cy="193" r="2"/>
+            <path d="m230 330 2 7 7 2-7 2-2 7-2-7-7-2 7-2zm750-80 1.8 6 6 2-6 1.8-1.8 6-1.8-6-6-1.8 6-2z"/>
+          </g>
+          <path fill="#aaa1dc" d="M0 344L100 372 203 351 302 379 427 315 478 339 536 327 757 394 893 340 940 353 1015 326 1092 356 1205 310 1320 345V500H0Z"/>
+          <path fill="#7976b9" d="M0 342Q68 304 156 332T323 393L447 369 559 394 636 383 720 421 920 370 1013 386 1151 343 1245 313 1320 274V500H0Z"/>
+          <path fill="#545399" d="M0 389 244 351 300 370 412 392 530 422 655 406 697 409 794 418 953 394 1092 406 1185 377 1320 370V500H0Z"/>
+          <path fill="url(#ridge)" d="M0 295Q93 368 212 381T440 416Q556 437 742 449T1010 454L1320 414V500H0Z"/>
+          <path fill="url(#near)" d="M0 432Q245 408 446 465L550 500H0ZM620 500Q773 474 889 445Q1111 381 1320 350V500Z"/>
+        </svg>
+        <iframe id="sim" title="可交互的灵动岛原型，使用虚构任务" src="demo.html"></iframe>
+        <div class="desk-caption"><span>DISLAND</span> 本地演示 · 不连接 Codex</div>
+      </div>
+      <div class="controls" aria-label="演示操作">
+        <button class="primary" data-try="finish">模拟完成</button>
+        <button data-try="resume">同一会话再发消息</button>
+        <button data-try="overview">展开速览</button>
+        <button data-try="list">更多任务</button>
+        <span class="flex"></span>
+        <button data-try="settings">灵动岛设置</button>
+        <button class="reset" data-try="reset">重置</button>
+      </div>
+      <p id="hint" role="status">点击常驻条任意位置或下拉小猫展开。展开后，点标题模拟跳转，点状态查看详情。</p>
+    </div>
+    <div class="tour">
+      <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看「修复登录超时」从绿点切到蓝环。历史未读不能挡住正在运行的任务。</p></div></article>
+      <article><b>02</b><div><h3>等猫来报信</h3><p>点「模拟完成」，小猫跑到面板中央挥爪。两秒后自动离开，任务仍是未读。连续完成会合并提示。</p></div></article>
+      <article><b>03</b><div><h3>留下一个提醒</h3><p>先展开，再点绿点查看详情，选择「标为未读」。下次打开不会清掉它。之后再发消息，旧提醒在「更多」里。</p></div></article>
+    </div>
+  </section>
+
+  <section class="chapter" id="rules">
+    <div class="section-head"><p class="eyebrow">01 &nbsp;/&nbsp; BEHAVIOR</p><h2>一个会话，一条当前状态</h2>
+      <p>抬头时最需要知道的是哪些任务还在跑，哪些结果值得马上打开。「更多」负责找历史提醒，详情负责本轮结果。</p></div>
+    <div class="flow">
+      <div><span class="ring"></span><strong>进行中</strong><small>收到新轮次的开始事件</small></div><i>→</i>
+      <div><span class="dot"></span><strong>完成未读</strong><small>等待用户查看</small></div><i>→</i>
+      <div><span class="check">✓</span><strong>已读</strong><small>退出三列，保留在全部</small></div><i>⇄</i>
+      <div><span class="dot keep"></span><strong>手动未读</strong><small>只由手动已读解除</small></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>用户动作或事件</th><th>即时反馈</th><th>下一步与边界</th></tr></thead>
+      <tbody>
+        <tr><td>同一会话再次发消息</td><td>观察到新轮次开始，切换到蓝环并重置计时。当前详情跟随新轮次。</td><td>按会话先取最新一轮，再分配三列。普通旧结果退出当前列表，手动保留的旧轮次进入历史提醒。</td></tr>
+        <tr><td>同时有很多任务</td><td>预留一个位置给最新未读，其次按开始时间显示进行中，有空位再补未读。</td><td>区分线程和轮次。窄屏显示一或两列，超出的任务始终可从「更多」进入。</td></tr>
+        <tr><td>点击收起的常驻条</td><td>点爪印、状态、标题或留白都只展开任务速览。Enter 和空格也可以展开。</td><td>收起时整条只有一个按钮。此操作保留所有未读，不会跳转或打开详情。「更多」位于展开后的右上方。</td></tr>
+        <tr><td>展开后点击任务标题</td><td>立即将该轮已结束的结果记为已读，同时请求打开对应会话。</td><td>跳转失败保留本地详情和重试。手动保留的未读优先级更高。链接定位到会话，无法保证滚到某条历史消息。</td></tr>
+        <tr><td>展开后点击状态或摘要</td><td>在岛内打开完整标题、用时与结果。打开已结束的结果自动标为已读。</td><td>只展开面板、停留在详情或播放问候都不会消耗未读。若正在看的任务刚完成，可点「已完成」确认查看。</td></tr>
+        <tr><td>手动改回未读</td><td>详情提示「已手动保留未读」。重启和再次打开都保留。</td><td>新一轮有独立读态。若旧结果仍待处理，「更多」显示提示点，历史轮次以「历史」区分。点「标为已读」解除。</td></tr>
+        <tr><td>失败、中断、日志断线</td><td>失败和中断都保留结果状态。数据断开时显示最后一次同步和重试入口。</td><td>不因进程退出或超时假定任务成功。启动、掉线恢复、历史结果和阅读状态切换都不触发完成问候。</td></tr>
+      </tbody>
+    </table></div>
+    <p class="callout"><strong>读取边界</strong> 每两秒检查本地任务。首次连接以前结束的任务视为历史。已读和手动提醒只保存在 Disland，点击标题会让 Codex 自己打开会话。浮窗不发送消息，也不替用户开始下一轮。</p>
+  </section>
+
+  <section class="chapter" id="motion">
+    <div class="section-head">
+      <p class="eyebrow">02 &nbsp;/&nbsp; PULL &amp; RELEASE</p>
+      <h2>把窗帘拉绳交给小猫</h2>
+      <p>黑猫挂在面板右下，蓝绿眼睛呼应托盘图标。悬停时眯眼，拉够距离后绳子变绿。直到松开才决定是否展开，拉过头也能反悔。</p>
+    </div>
+    <div class="geometry">
+      <div class="diagram">
+        <svg viewBox="0 0 480 258" role="img" aria-label="面板顶边贴合工作区，小猫静止时总高 62 像素，向下拉满 32 像素即可松手，最多移动 72 像素">
+          <defs>
+            <g id="head">
+              <path d="M1 22Q0 16 5 11L6 3Q7 0 10 2L17 8L27 8L35 2Q38 0 38 5L39 12Q45 21 40 28Q44 31 43 36Q41 40 32 38Q28 45 22 41Q9 46 10 34Q2 31 1 22" fill="#11111b" stroke="#c6bfeb" stroke-width="1.6"/>
+              <path stroke="#caC8ff" fill="none" stroke-width="3.2" d="M22 0V9"/>
+              <path stroke="white" stroke-width="1.4" fill="none" d="M18 22q2 3 4 0q2 3 4 0M6 21l4 1m-4 2 4-1m24-1 4-1m-4 2 4 1"/>
+              <path d="M14 30Q22 33 30 30" fill="none" stroke="#61fabc" stroke-width="1.6"/>
+              <circle cx="22" cy="32" r="2" fill="#fee7b0"/>
+            </g>
+          </defs>
+          <path fill="#000" d="M34 12H446V33C446 50 440 56 423 56H57C40 56 34 50 34 33Z"/>
+          <path d="M13 12H467" stroke="#786bbc" stroke-dasharray="3 3"/>
+          <g font-size="14" fill="#fdfcff" font-weight="600"><text x="56" y="39">Codex</text><text x="367" y="39">更多  ﹀</text></g>
+          <circle cx="151" cy="34" r="5" fill="#67f5b8"/><path d="M167 34H233M281 34H329" stroke="#aaa7c6" stroke-width="5" stroke-linecap="round"/>
+          <path d="M268 29a6 6 0 1 0 2 6" fill="none" stroke="#52cdfa" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M397 56V111" stroke="#948acf" stroke-width="4"/>
+          <path d="M397 110V150" stroke="#259359" stroke-width="4"/>
+          <g fill="none" stroke="#aaa5c4" stroke-width="1" stroke-dasharray="3 3"><path d="M222 96H371M222 128H371M222 168H371"/></g>
+          <g fill="#504773" font-size="14"><text x="54" y="101">静止　44 × 44</text><text x="54" y="133" fill="#167048">松手展开　＋32 px</text><text x="54" y="173">最大行程　＋72 px</text></g>
+          <g opacity=".32" transform="translate(375 74)"><use href="#head"/><ellipse cx="14" cy="19" rx="2.5" ry="4" fill="#28e4ff"/><ellipse cx="30" cy="19" rx="2.5" ry="4" fill="#60faab"/></g>
+          <g transform="translate(375 146)"><use href="#head"/><path d="M11 20q3-5 6 0m10 0q3-5 6 0" stroke="#60faab" fill="none" stroke-width="2"/></g>
+          <path d="M433 96V168m-5-5 5 5 5-5" stroke="#786bbc" fill="none" stroke-width="1.4"/>
+          <text x="54" y="227" font-size="12" fill="#686281">单位为逻辑像素。图示同时标出起点和终点。</text>
+        </svg>
+      </div>
+      <dl class="gesture-list">
+        <div><dt>按下</dt><dd>小猫中心距面板右边 38 px。按住就捕获指针，离开猫身仍能继续拖。鼠标和触屏共用这条路径。</dd></div>
+        <div><dt>轻点</dt><dd>水平和垂直移动均小于 5 px，松开切换收展。也可用 Tab 选中小猫后按 Enter 或空格。</dd></div>
+        <div><dt>拖动</dt><dd>下拉至少 32 px 展开，上推至少 32 px 收起。横向位移大于纵向时取消。最大下拉行程为 72 px。</dd></div>
+        <div><dt>撤回</dt><dd>轻拉不足 32 px，放手后约 140 ms 归位。Esc、失焦、系统取消或丢失指针捕获均结束拖动。拖动期间暂存任务刷新。</dd></div>
+      </dl>
+    </div>
+
+    <div class="dark">
+      <div class="dark-intro">
+        <p class="eyebrow">NEKO &nbsp; / &nbsp; 2.0 s</p>
+        <h3>跑来挥一下爪，<br>把空间留还给你。</h3>
+        <p>「黑猫值班」是唯一主题。点速览或列表里的齿轮，分别开关拉绳和完成问候。右键菜单同步更新，重启保留设置。</p>
+      </div>
+      <div class="beats">
+        <div><time>0 — 480 ms</time><p><strong>跑入</strong>蓝环换成绿点，小猫从左侧跑入，轻轻点头。只在收起状态，且确实观察到本轮由运行转为成功时出现。</p></div>
+        <div><time>480 — 1,680 ms</time><p><strong>挥爪</strong>显示「做好啦，喵！」。多个任务完成时合并数量。没有声音，不改变输入焦点，不自动标记已读。</p></div>
+        <div><time>1,680 — 2,000 ms</time><p><strong>退场</strong>内容向右退场。两次问候开始时间至少相隔 6 秒。开启减少动态效果时仅显示静态提示。</p></div>
+        <div><time>随时让路</time><p>全屏、拖动、已展开、断线恢复、失败或中断时跳过问候。拖住绳子时暂停已有动画，避免挂点跳动。没有待看任务时小猫闭眼休息。</p></div>
+      </div>
+    </div>
+    <div class="research">
+      <article><h3>为什么贴在工作区顶部</h3><p>参考 <a href="https://developer.apple.com/design/human-interface-guidelines/live-activities">Apple 实时活动</a>的紧凑与展开两级信息密度。在 Windows 用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-monitorinfo">显示器的工作区</a>定位，顶部任务栏可继续使用。顶部保持平直，两侧用连续曲线过渡到底边。</p></article>
+      <article><h3>为什么允许点按</h3><p><a href="https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html">W3C 的拖动操作指引</a>建议保留单击方式。小猫有独立按钮语义，常驻条和托盘也能展开。用 <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/setPointerCapture">指针捕获</a>接住快速拉动后的松手事件。</p></article>
+      <article><h3>为什么只挥两秒</h3><p><a href="https://learn.microsoft.com/en-us/windows/apps/design/motion/timing-and-easing">Windows 的快速动效</a>约 167 ms，面板采用 160 ms。问候借鉴 <a href="https://developer.apple.com/documentation/widgetkit/animating-data-updates-in-widgets-and-live-activities">实时活动的两秒动效上限</a>。这些是设计取值。系统开启<a href="https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html">减少动态效果</a>时仍能看清状态。</p></article>
+    </div>
+  </section>
+
+  <section class="chapter" id="implementation">
+    <div class="section-head">
+      <p class="eyebrow">03 &nbsp;/&nbsp; WINDOWS &amp; RUST</p>
+      <h2>从任务标题回到会话</h2>
+      <p>面板只提交本地任务标识。Rust 核对会话，再请求系统打开。若桌面端只被唤醒却停在旧页面，客户端会再检查一次实际显示的会话。</p>
+    </div>
+    <div class="pipeline">
+      <article><span>01</span><h3>读取与排序</h3><p>工作线程增量读取索引和事件文件，按会话及轮次合并。只将变化后的快照发到窗口。保存基线、阅读标记和两个小猫开关，界面只展示标题、状态和操作类别。</p><code>source.rs → engine.rs → model.rs</code></article>
+      <article><span>02</span><h3>验证与唤起</h3><p>只为当前快照中的有效编号构造 <a href="https://learn.chatgpt.com/docs/app/commands">OpenAI 本地会话链接</a>，不接收网页传入的地址、脚本或指令。独立线程调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw">Windows Shell</a>，点击期间抑制重复请求。</p><code>codex://threads/&lt;thread-id&gt;</code></article>
+      <article><span>03</span><h3>确认与恢复</h3><p>核对官方应用包与前台窗口，在<a href="https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading">独立的 UI 自动化线程</a>检查工具栏。需要时仅调用唯一匹配的侧栏按钮并再次确认。用户切换应用后停止跟进。</p><code>desktop/links.rs → client.rs</code></article>
+    </div>
+    <p class="callout"><strong>不确定时保留详情</strong> 同名会话仅在能识别唯一正在处理的目标时尝试侧栏定位。若项目折叠、标题改名、缺少协议、界面升级或无法确认目标，显示本地详情和重试按钮。可先在 Codex 展开对应项目再试。跳转不会输入文字、发送消息或改动剪贴板。</p>
+
+    <h3 class="subhead">收起用纯黑，展开用深灰分层</h3>
+    <p class="explain">收起时沿用 <a href="https://developer.apple.com/design/human-interface-guidelines/live-activities">Apple 实时活动</a>的紧凑表现，44 像素高的面板保持纯黑。速览、任务列表、详情、设置和临时问候参考 <a href="https://developer.apple.com/design/human-interface-guidelines/dark-mode">iOS 深色浮层</a>。面板底色为石墨灰 #1C1C1E，任务组为 #2C2C2E，按下和选中状态更亮。关掉面板或问候离开后恢复纯黑。</p>
+    <p class="explain">「更多」使用<a href="https://developer.apple.com/design/human-interface-guidelines/segmented-controls">分段控件</a>切换全部、未读和进行中，列表分隔线对齐标题左侧。设置用<a href="https://developer.apple.com/design/human-interface-guidelines/color">分组背景</a>承载两个独立开关，点击整行即可切换。选择不透明底色，在亮色网页或复杂壁纸上都能看清文字。颜色是 Disland 在 Windows 上的设计取值。</p>
+    <p class="explain">参考 <a href="https://developer.apple.com/documentation/swiftui/roundedcornerstyle">SwiftUI 的连续曲率圆角</a>，用指数为 2.5 的超椭圆衔接直边。收起和展开的过渡区分别宽 23 和 29 个逻辑像素，对角线留白近似原来半径 19 和 24 像素的圆弧。按当前像素密度，每行取 32 个位置计算覆盖率，左右复用同一份透明度。只处理轮廓，标题与计时器保持原有清晰度。</p>
+    <h3 class="subhead">历史版本的圆角与快拉对照</h3>
+    <div class="comparison">
+      <figure><div class="corners"><img src="media/before-left.png" alt="旧版左下角硬边"><img src="media/before-right.png" alt="旧版右下角偏移的阴影"></div><figcaption><b>修复前</b>两侧阴影不对称，左侧有明显台阶。</figcaption></figure>
+      <figure><div class="corners"><img src="media/after-left.png" alt="新版左下角混合边缘"><img src="media/after-right.png" alt="新版右下角混合边缘"></div><figcaption><b>修复后</b>透明像素与背景混合，两侧弧线连续。</figcaption></figure>
+    </div>
+    <p class="explain">以上是白底实机截图的左右下角，放大 6 倍。原来的<a href="https://learn.microsoft.com/en-us/windows/win32/winmsg/window-class-styles">窗口级投影</a>叠在硬裁剪边界上。现在移除系统投影，启用<a href="https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles">透明合成所需的窗口样式</a>，为 WebView 的抗锯齿像素留出空间。圆角形状由 CSS 绘制，原生区域限制可点击范围。</p>
+    <div class="comparison samples">
+      <figure><img src="media/drag-before.png" alt="旧版快速往返，部分帧只剩耳朵、黑块或截断的绳子"><figcaption><b>修复前 · 15 / 72 帧异常</b>移动时反复改变窗口和裁剪区域。</figcaption></figure>
+      <figure><img src="media/drag-after.png" alt="固定绘制区域后，快速往返时猫身和绳子完整"><figcaption><b>修复后 · 0 / 72 帧异常</b>拖动期间窗口高度保持不变。</figcaption></figure>
+    </div>
+    <p class="explain">这些 Windows 采样使用旧版配色，背景和任务均为测试数据。对同一窗口反复模拟短拉、快速越界和反向移动，检查猫身的垂直跨度与绳子连续性。上图对照 0.2.0 和第一次修复后的 0.2.1。用 0.2.2 发布版再采 96 张，未见断绳或猫身裁断。</p>
+    <p class="explain"><strong>松手瞬间单独检查。</strong>在最后一次移动后 0 至 16 ms 内松手，交替收展 20 次，每次采 7 张。0.2.1 的 140 张中有 25 张短暂缺块或残留旧面板。0.2.2 的 20 次切换均落在正确视图，140 张采样均未发现上述异常。结果仅描述本机这几轮测试。</p>
+    <div class="callout">
+      <strong>绘制和点击分开处理</strong> 所有视图共用一块固定透明画布，最大 762 × 720 逻辑像素，受工作区限制。按下时一次性放开<a href="https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowrgn">窗口裁剪区域</a>内的 72 px 行程。拖动只更新同一元素中的绳长和猫的位置。切换视图时临时保留新旧轮廓，约 64 ms 后收回到最新轮廓，让静止挂件以外的空白区域可点穿。
+    </div>
+  </section>
+  <section class="chapter" id="roadmap">
+    <div class="section-head">
+      <p class="eyebrow">04 &nbsp;/&nbsp; NEXT STEPS</p>
+      <h2>接下来先做好「找到任务」</h2>
+      <p>本次交付至 0.2.5。下面是后续建议，按一名熟悉项目的 Windows 开发者估算，含开发和回归时间。先用本地功能验证，再按需扩展系统接入。</p>
+    </div>
+    <div class="milestones">
+      <article>
+        <div class="stage-id"><span>优先 01</span><small>2 – 3 人日</small></div>
+        <div><h3>跳转可靠性与兼容性</h3><p>增加本地诊断页，分开显示数据源、协议注册、客户端匹配、会话确认四项。诊断只记录状态和耗时。验证客户端冷启动、多窗口、折叠项目和新旧版本。若后续获得原生确认接口，先替换侧栏确认层。</p><p><b>验收</b> 同名无法区分时不点击任何候选。打开中切换其他应用，不再抢回焦点。连续点三次仍只有一次跳转。错误页可重试。</p></div>
+      </article>
+      <article>
+        <div class="stage-id"><span>优先 02</span><small>3 – 4 人日</small></div>
+        <div><h3>更多里的搜索、置顶与项目筛选</h3><p>在「更多」按 Ctrl + F 查标题，Esc 先清空搜索再返回。行尾菜单允许置顶一个会话，预留最新未读位。先基于标题和会话标识实现。若增加项目筛选，先验证本地日志可提供稳定的项目标识，只保留显示名。</p><p><b>验收</b> 使用 100 条模拟任务测试输入和滚动。新结果到达时保留光标、筛选与滚动位置。窄屏下置顶不挤掉「更多」。</p></div>
+      </article>
+      <article>
+        <div class="stage-id"><span>优先 03</span><small>2 – 3 人日</small></div>
+        <div><h3>专注时段与演示隐私</h3><p>在托盘增加「安静 30 分钟」和「隐藏标题」。安静时保留状态变化、关闭完成问候。隐私模式只显示数量和图标，同步隐藏悬停、辅助功能名称及托盘文字中的标题。先由用户手动开启。</p><p><b>验收</b> 休眠恢复仍按正确时间结束静音，不补播旧问候。隐私模式下使用模拟敏感标题检查截图、界面树和工具提示。</p></div>
+      </article>
+      <article>
+        <div class="stage-id"><span>交互 04</span><small>2 – 4 人日</small></div>
+        <div><h3>小猫用动作表达状态</h3><p>开始工作时耳朵轻动一次。多任务完成只带来一枚计数爪印。失败时收起笑脸，显示可读的「失败」或「中断」。候选交互包括长按猫身呼出菜单、双击绳结切换静音，先做可用性试验，避免与单击和拖动冲突。</p><p><b>验收</b> 保留独立的纯文字路径。减少动态效果时所有提示静态可见，空闲时无持续逐帧绘制，关掉小猫后恢复原有操作。</p></div>
+      </article>
+      <article>
+        <div class="stage-id"><span>可选 05</span><small>5 – 8 人日</small></div>
+        <div><h3>把 Wi-Fi 和音乐留在第二层</h3><p>先抽出可开关的系统事件来源。展开后通过分区按钮查看网络连接状态和系统媒体会话，首期只读。切歌、播放与暂停另做能力检查。用户启用后才请求相应能力，权限不足只显示「不可用」，不记录历史网络或曲目。</p><p><b>验收</b> 无网卡、无播放器、权限被拒、设备切换时 Codex 三列正常工作。禁用后立即释放订阅，任务完成不打断媒体操作。</p></div>
+      </article>
+    </div>
+    <p class="callout"><strong>交付节奏</strong> 前三项合计约 7 – 10 人日。建议先验证跳转和任务查找，再单独试用新的猫咪动作。系统接入需另行确认权限和兼容性，尚未计入这轮工作量。</p>
+  </section>
+
+  <section class="chapter verify" id="verify">
+    <div class="section-head">
+      <p class="eyebrow">05 &nbsp;/&nbsp; ACCEPTANCE</p>
+      <h2>用这六步验收</h2>
+      <p>在演示里可验证前两步和拖动手感。真实唤起、鼠标穿透、全屏与系统恢复需要 Windows 客户端。勾选仅保留到本页关闭。</p>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox"><span><b>再次运行</b>先模拟完成，再在原会话发一条消息。观察到新的开始事件后应恢复蓝环，从零重新计时。</span></label>
+      <label><input type="checkbox"><span><b>已读与手动提醒</b>点常驻条展开，确认未读仍在。点绿点、标回未读、重新打开。提醒应保留。再开启一轮，检查「更多」里的历史提醒和当前运行状态。</span></label>
+      <label><input type="checkbox"><span><b>真实会话</b>在 Codex 打开别的页面并最小化，然后点岛上的标题。核对项目与目标会话，确认没有发出消息。</span></label>
+      <label><input type="checkbox"><span><b>快速往返</b>连续下拉过界再拉回，分别在不足阈值、超过阈值和按 Esc 后松手。每次最多切换一次，猫和绳子保持完整。</span></label>
+      <label><input type="checkbox"><span><b>位置与穿透</b>对比浅色和深色桌面，点击左右弧线外侧、小猫两侧和归位后的空白区域。再换一台不同缩放的显示器。</span></label>
+      <label><input type="checkbox"><span><b>安静运行</b>开启完成问候，在其他应用输入时等待任务完成。检查焦点、全屏避让、重启保留和退出清理。</span></label>
+    </div>
+    <p class="explain">单屏实机为 100% 缩放。0.2.5 在 Edge 中按 100% 到 400% 的十档缩放分别渲染收起条、速览、列表、详情、设置和问候，核对背景分层、左右圆角覆盖率和挂绳位置。Windows 端另测多屏坐标和原生裁剪区域。真实双屏、系统休眠和官方应用完全退出后的冷启动仍需补测。测试不强制关闭正在处理任务的 Codex。</p>
+  </section>
+</main>
+<footer class="site"><span>Disland &nbsp;·&nbsp; 黑猫值班 &nbsp;/&nbsp; Windows x64</span><a href="#top">返回顶部 ↑</a></footer>
+<script>
+const desk = document.querySelector('#desk');
+const sim = document.querySelector('#sim');
+const hint = document.querySelector('#hint');
+function control(button) {
+  const action=button.dataset.try;
+  sim.contentWindow.postMessage({dislandControl:true,action},'*');
+}
+document.querySelectorAll('[data-try]').forEach(button=>button.addEventListener('click',()=>control(button)));
+window.addEventListener('message',event=>{
+  if (event.source!==sim.contentWindow || !event.data?.dislandDemo) return;
+  const {height,note}=event.data;
+  if(Number.isFinite(height)) desk.style.setProperty('--height', Math.max(290,Math.min(height,600)+35)+'px');
+  if(note) hint.textContent=note;
+});
+document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank'; a.rel='noreferrer'});
+</script>
+</body>
+</html>
