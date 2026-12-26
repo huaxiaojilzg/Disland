@@ -37,6 +37,12 @@ async function run(browser,locale) {
   await save('overview');
   await click('[data-action=settings]');
   await save('settings');
+  // Both settings pages use .options. Back must restore the parent controls
+  // and keyboard focus instead of keeping the notification switches.
+  await click('[data-action=notificationSettings]');
+  await click('[data-action=back]');
+  assert.equal(await page.locator('[data-language]').count(),3);
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'notificationSettings');
   await click('[data-action=back]');
   await click('[data-action=notifications]');
   assert.match(await page.locator('#content').innerText(),en?/Off/:/未开启/);
