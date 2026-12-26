@@ -182,6 +182,13 @@ impl Engine {
     fn snapshot(&self, now: u64) -> Board {
         let mut board = Board::from_tasks(&self.tasks, &self.settings, now, &self.hidden);
         board.health = self.health;
+        if self.health == Health::Partial {
+            for task in &mut board.tasks {
+                if let Some((thread, _)) = task.id.split_once('/') {
+                    task.unique_index_title = self.source.unique_index_title(thread, &task.title);
+                }
+            }
+        }
         if self.health != Health::Ready {
             board.last_sync = self.last_sync;
         }

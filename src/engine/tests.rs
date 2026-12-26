@@ -454,6 +454,35 @@ fn unknown_lifecycle_is_partial_and_late_results_and_new_turns_recover() {
 }
 
 #[test]
+fn partial_log_can_verify_only_a_unique_complete_index_title() {
+    let f = Fixture::new();
+    f.append(&format!("{HEADER}\n{START}\nbad event\n"));
+    f.name("renamed");
+    f.name("renamed");
+    let mut engine = f.engine();
+    let board = engine.apply(Command::Refresh);
+    assert_eq!(board.health, Health::Partial);
+    assert!(board.tasks[0].unique_index_title);
+    assert!(
+        !serde_json::to_string(&board)
+            .unwrap()
+            .contains("uniqueIndexTitle")
+    );
+
+    // A duplicate may be absent from the task list precisely because a log
+    // failed to parse. Never decide uniqueness from that list alone.
+    let mut index = OpenOptions::new().append(true).open(&f.index).unwrap();
+    writeln!(index, r#"{{"id":"other","thread_name":"renamed"}}"#).unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    f.name("new name");
+    assert!(engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    write!(index, "unfinished").unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+    writeln!(index).unwrap();
+    assert!(!engine.apply(Command::Refresh).tasks[0].unique_index_title);
+}
+
+#[test]
 fn partial_empty_unfinished_and_missing_index_are_distinct() {
     let f = Fixture::new();
     let mut engine = f.engine();

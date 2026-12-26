@@ -847,6 +847,7 @@ mod tests {
         board.tasks.push(DisplayTask {
             id: "chat/job".into(),
             title: "sample".into(),
+            unique_index_title: false,
             kind: Kind::Unread,
             phase: Phase::Failed,
             at: 2000,

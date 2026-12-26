@@ -35,13 +35,34 @@ const CODEX_APP: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) enum MatchRule {
     Unique,
+    VerifyOnly,
     OnlyRunning,
     Never,
 }
 
+impl MatchRule {
+    fn confirmed_by_header(self, same: bool, rows: i32) -> bool {
+        same && rows <= 1 && matches!(self, Self::Unique | Self::VerifyOnly)
+    }
+
+    fn may_select(self) -> bool {
+        matches!(self, Self::Unique | Self::OnlyRunning)
+    }
+}
+
 pub(super) fn match_rule(board: &Board, task: &DisplayTask, thread: &str) -> MatchRule {
-    if board.health != Health::Ready || task.title.is_empty() || task.title.chars().count() >= 512 {
+    if board.health == Health::Offline || task.title.is_empty() || task.title.chars().count() >= 512
+    {
         return MatchRule::Never;
+    }
+    // Event parsing and title lookup are independent. With incomplete logs,
+    // allow a verified header but never infer a unique running row or click it.
+    if board.health == Health::Partial {
+        return if task.unique_index_title && board.report.index.is_none() {
+            MatchRule::VerifyOnly
+        } else {
+            MatchRule::Never
+        };
     }
     let mut rule = MatchRule::Unique;
     for other in &board.tasks {
@@ -175,11 +196,9 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
     if stop.load(Ordering::Relaxed) || !is_client(hwnd) {
         return Outcome::Unconfirmed;
     }
-    if request.match_rule == MatchRule::Never {
-        return Outcome::Unconfirmed;
-    }
     let target = hwnd as isize;
-    match activation(origin, foreground(), target, unsafe { IsIconic(hwnd) } != 0) {
+    let action = activation(origin, foreground(), target, unsafe { IsIconic(hwnd) } != 0);
+    match action {
         Activation::Leave => return Outcome::Unconfirmed,
         Activation::Restore => unsafe {
             ShowWindowAsync(hwnd, SW_RESTORE);
@@ -194,8 +213,22 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
         },
         Activation::Verify => {}
     }
+    // The URI targets a verified UUID even if the title is unavailable. Bring
+    // the client forward, but don't inspect its UI or mark anything read.
+    if request.match_rule == MatchRule::Never {
+        return Outcome::Unconfirmed;
+    }
     thread::sleep(Duration::from_millis(350));
-    for attempt in 0..=if cold { 8 } else { 0 } {
+    // A visible WebView can still own the foreground after Windows accepts
+    // the URI. Try the verified top-level window once, never a chat input.
+    if matches!(action, Activation::Focus | Activation::Restore)
+        && foreground() == origin
+        && !stop.load(Ordering::Relaxed)
+    {
+        let _ = focus_client(hwnd, origin, stop);
+        thread::sleep(Duration::from_millis(140));
+    }
+    for attempt in 0..=if cold { 8 } else { 4 } {
         if attempt > 0 {
             thread::sleep(Duration::from_millis(240));
         }
@@ -216,6 +249,39 @@ fn activate(request: &Request, origin: isize, stop: &AtomicBool) -> Outcome {
         }
     }
     Outcome::Unconfirmed
+}
+
+fn automation() -> Result<IUIAutomation2> {
+    // SAFETY: called on the confirmation thread inside its COM apartment.
+    unsafe {
+        let ui: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        ui.SetConnectionTimeout(800)?;
+        ui.SetTransactionTimeout(950)?;
+        Ok(ui)
+    }
+}
+
+fn focus_client(hwnd: HWND, origin: isize, stop: &AtomicBool) -> Result<()> {
+    if !is_client(hwnd) {
+        return Ok(());
+    }
+    // SAFETY: use only the verified top-level HWND. UIA calls can block, so
+    // re-check ownership, foreground and cancellation immediately before use.
+    unsafe {
+        let ui = automation()?;
+        let root = ui.ElementFromHandle(AutomationWindow(hwnd))?;
+        if root.CurrentIsEnabled()?.as_bool()
+            && !root.CurrentIsOffscreen()?.as_bool()
+            && IsIconic(hwnd) == 0
+            && GetLastActivePopup(hwnd) == hwnd
+            && is_client(hwnd)
+            && !stop.load(Ordering::Relaxed)
+            && foreground() == origin
+        {
+            root.SetFocus()?;
+        }
+    }
+    Ok(())
 }
 
 unsafe fn in_header(
@@ -253,9 +319,7 @@ unsafe fn verify_or_select(
     stop: &AtomicBool,
 ) -> Result<Option<bool>> {
     unsafe {
-        let ui: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
-        ui.SetConnectionTimeout(800)?;
-        ui.SetTransactionTimeout(950)?;
+        let ui = automation()?;
         let root = ui.ElementFromHandle(AutomationWindow(hwnd))?;
         let by_type = |role: UIA_CONTROLTYPE_ID| {
             ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(role.0))
@@ -266,13 +330,14 @@ unsafe fn verify_or_select(
         let rows = ui.CreateAndCondition(&named, &by_type(UIA_ListItemControlTypeId)?)?;
         let items = root.FindAll(TreeScope_Descendants, &rows)?;
         let same = in_header(&root, &toolbar, &named)?;
-        if same && request.match_rule == MatchRule::Unique && items.Length()? <= 1 {
+        let count = items.Length()?;
+        if request.match_rule.confirmed_by_header(same, count) {
             return Ok(Some(true));
         }
-        if items.Length()? == 0 {
+        if count == 0 || !request.match_rule.may_select() {
             return Ok(None);
         }
-        if items.Length()? != 1 {
+        if count != 1 {
             return Ok(Some(false));
         }
         let row = items.GetElement(0)?;
@@ -341,6 +406,19 @@ unsafe fn verify_or_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_logs_allow_confirmation_but_never_sidebar_invocation() {
+        use MatchRule::*;
+        assert!(VerifyOnly.confirmed_by_header(true, 0));
+        assert!(VerifyOnly.confirmed_by_header(true, 1));
+        assert!(!VerifyOnly.confirmed_by_header(false, 1));
+        assert!(!VerifyOnly.confirmed_by_header(true, 2));
+        assert!(!OnlyRunning.confirmed_by_header(true, 1));
+        assert!(!Never.confirmed_by_header(true, 1));
+        assert!(!VerifyOnly.may_select() && !Never.may_select());
+        assert!(Unique.may_select() && OnlyRunning.may_select());
+    }
 
     #[test]
     fn cold_minimized_and_interrupted_foreground_transitions() {

@@ -29,6 +29,7 @@ pub struct Scan {
 struct Names {
     records: Records,
     values: HashMap<String, String>,
+    duplicates: HashSet<String>,
     stamp: Option<Stamp>,
 }
 
@@ -158,6 +159,13 @@ impl Names {
             })?;
             stats.oversized = oversized;
             stats.unfinished = usize::from(end < stamp.length);
+            // Count final names per thread, not historical rename records.
+            let mut seen = HashSet::new();
+            self.duplicates = values
+                .values()
+                .filter(|name| !seen.insert(*name))
+                .cloned()
+                .collect();
             self.records = stats;
             self.values = values;
             self.stamp = Some(stamp);
@@ -280,6 +288,17 @@ fn discover(dir: &Path, depth: usize, paths: &mut HashSet<PathBuf>) -> io::Resul
 }
 
 impl Source {
+    pub fn unique_index_title(&self, thread: &str, title: &str) -> bool {
+        !title.is_empty()
+            && self.index.records == Records::default()
+            && self
+                .index
+                .values
+                .get(thread)
+                .is_some_and(|name| name == title)
+            && !self.index.duplicates.contains(title)
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,

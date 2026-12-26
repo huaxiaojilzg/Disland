@@ -173,6 +173,7 @@ mod tests {
                 previous: false,
                 kept_unread: false,
                 title: "https://invalid.example/".into(),
+                unique_index_title: false,
                 phase: Phase::Completed,
                 activity: None,
                 duration_ms: None,
@@ -219,6 +220,13 @@ mod tests {
         assert_eq!(rule(&board), Never);
         board.tasks[0].title = "新的标题".into();
         board.health = Health::Partial;
+        assert_eq!(rule(&board), Never);
+        board.tasks[0].unique_index_title = true;
+        assert_eq!(rule(&board), VerifyOnly);
+        board.report.index = Some(crate::diagnostics::Issue::Damaged);
+        assert_eq!(rule(&board), Never);
+        board.report.index = None;
+        board.health = Health::Offline;
         assert_eq!(rule(&board), Never);
     }
 

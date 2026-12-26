@@ -55,7 +55,7 @@ Disland saves your language and both cat preferences across restarts. The instal
 | Press Esc, click the up arrow or switch windows | Esc goes back one level. The arrow and switching windows collapse the island. F5 refreshes tasks |
 | Use the tray icon | Click to expand or collapse. Right-click for settings and **Quit Disland**. Starting another instance with the same data directory expands the existing window |
 
-**Opening conversations**　Disland builds a [local conversation link](https://learn.chatgpt.com/docs/app/commands) from the selected task. If it cannot confirm navigation, it checks the official Codex app and foreground window before using Windows UI Automation to select a uniquely identifiable sidebar entry. Links target conversations, without selecting a specific past message. If a title is ambiguous or a project is collapsed, check that Codex is installed, expand the project and retry from the details.
+**Opening conversations**　Disland builds a [local conversation link](https://learn.chatgpt.com/docs/app/commands) from the selected task. It verifies the official Codex app, foreground window and toolbar title. With partial logs, it can still confirm a unique title from a complete index. It only selects a sidebar entry when task data is available and the target can be identified unambiguously. Links target conversations, without selecting a specific past message. If a title is ambiguous or a project is collapsed, check that Codex is installed, expand the project and retry from the details.
 
 ## Windows notifications
 

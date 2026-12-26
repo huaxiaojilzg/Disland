@@ -75,6 +75,9 @@ pub enum Kind {
 pub struct DisplayTask {
     pub id: String,
     pub title: String,
+    // Native link verification only. Never expose title matches to the page.
+    #[serde(skip)]
+    pub unique_index_title: bool,
     pub kind: Kind,
     pub kept_unread: bool,
     pub previous: bool,
@@ -164,6 +167,7 @@ impl Board {
                     snoozed: kind == Kind::Pending && hidden.get(&id) == Some(&task.last_event),
                     id,
                     title: task.title.clone(),
+                    unique_index_title: false,
                     kind,
                     kept_unread,
                     previous,
