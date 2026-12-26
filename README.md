@@ -10,7 +10,7 @@ Disland 把本机 Codex 任务放在 Windows 屏幕顶边。蓝点表示正在�
 
 上图和各视图截图使用[离线演示](./docs/design/cat-island/index.html)中的模拟任务。下载源码后用浏览器打开该页面，即可试用拉绳、同一会话再次运行、阅读标记和语言切换。
 
-> **版本提示**　本文介绍当前源码。v0.2.7 的客户端还没有语言选项。要在双语版本发布前试用，请按下方[源码构建](#从源码构建)步骤运行。
+> **版本提示**　本文介绍 0.3.0 候选版。公开版 v0.2.7 尚无双语和 Windows 通知功能。可先试用[离线演示](./docs/design/cat-island/index.html)，通知授权等待签名验证。
 
 ## 安装与启动
 
@@ -64,9 +64,23 @@ Disland 每两秒检查一次本机普通会话，仅从 `session_index.jsonl` �
 | Codex 数据 | `%USERPROFILE%\.codex` | 将 `CODEX_HOME` 指向含有 `sessions` 的绝对目录 |
 | Disland 数据 | `%LOCALAPPDATA%\Disland` | 将 `DISLAND_DATA_DIR` 指向独立、可写的绝对目录，与 Codex 数据分开 |
 
-- `state.json` 保存`language` 语言偏好（`system`、`zh-CN` 或 `en`）、小猫开关、首次连接时间和阅读标记。同级 `WebView2` 保存界面运行数据。旧配置缺少语言字段时默认跟随系统。Disland 的阅读状态与 Codex 独立。
+- `state.json` 保存 `language` 语言偏好（`system`、`zh-CN` 或 `en`）、小猫开关、通知偏好与应用标识摘要、首次连接时间和阅读标记。同级 `WebView2` 保存界面运行数据。旧配置缺少语言字段时默认跟随系统。Disland 的阅读状态与 Codex 独立。
 - 任务只显示标题、状态、用时或最近活动类别。无标题时显示「未命名任务」。界面不显示指令、模型回复或工具输出。**会话标题在桌面上可见**，分享屏幕前可从托盘退出。
 - 新一轮开始后计时重置，只有明确的完成、失败或中断事件才会结束。若 Codex 异常退出且没有写入终态，任务可能持续显示进行中。蓝点每 2.4 秒呼吸一次，频率与进度无关，离线时静止。
+
+## Windows 通知
+
+![两条模拟消息合并成一条提醒](./docs/design/cat-island/alert.png)
+
+1. 展开速览，点「通知」进入[通知中心](./docs/design/cat-island/inbox.png)。也可以从齿轮进入「Windows 通知」。
+2. 阅读说明后开启「接入 Windows 通知」，按系统提示决定是否授权。默认关闭，仅在你点击开关时发起权限请求。Windows 授权覆盖当前用户的应用通知，应用筛选在 Disland 本机进行。
+3. 默认只显示来源、计数和时间。需要看内容时，在[通知设置](./docs/design/cat-island/preferences.png)打开「显示标题和正文」。分享屏幕前建议关闭预览。点击「管理应用」选择默认接收或仅接收选中的来源。应用列表来自本次接入期间出现过的通知。
+4. 新通知在收起条下短暂显示，可选 2、4、6、8 秒，点提醒进入通知中心。同一应用可以合并显示。展开操作、全屏覆盖、首次接入和休眠恢复时不补弹历史消息。「跟随系统请勿打扰」默认开启，系统状态未知时只更新列表和数量。
+5. 查看详情或「全部已读」只影响本次运行的岛内计数。只有在详情中点「从 Windows 删除」并再次确认，才会尝试删除对应的系统通知。Windows 已清除的消息会随同步移除。
+
+**隐私与边界**　仅同步 [Windows 通知侦听器](https://learn.microsoft.com/zh-cn/windows/apps/develop/notifications/app-notifications/notification-listener)提供的当前应用通知。自绘弹窗和安全桌面不在范围内。通知标题、正文、应用图标与查看状态仅在内存中处理，无需上传。保存的设置包括提醒偏好和筛选用的应用标识摘要。关闭接入后清空列表并停止监听。若要撤回系统权限，在 Windows 的「隐私和安全性 → 通知」中操作。授权被拒或撤销后需手动重新开启。
+
+**系统兼容**　Windows 10 2004 及以上支持本项目使用的轻量身份包。用户级注册失败时保留 Codex 功能。未注册身份的构建可能只支持定时读取，也可能拿不到通知。状态显示「实时同步」或「定时同步」，F5 可重新读取。系统横幅由 Windows 控制，Disland 不会替你关闭。若有重复提示，可在「系统 → 通知」中单独关闭某个应用的横幅，保留其通知中心记录。
 
 ### 常见问题
 
@@ -102,9 +116,27 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1
 pwsh -NoProfile -File .\scripts\test-installer.ps1
 ```
 
-[打包脚本](./scripts/build-installer.ps1)从程序资源读取版本，调用 [Inno Setup 脚本](./scripts/disland.iss)，输出 `target\installer\<版本>\Disland-<版本>-windows-x64-setup.exe` 和同目录的 `SHA256SUMS.txt`。
+[打包脚本](./scripts/build-installer.ps1)构建静态链接 VC 运行库的 x64 程序，再调用 [Inno Setup](./scripts/disland.iss)。三个模式使用不同的输出目录，每个目录按版本保存安装包和 `SHA256SUMS.txt`。本地模式均不得用于正式发布。
+
+| 模式 | 目录 | 用途 |
+| --- | --- | --- |
+| `Local`（默认） | `target\installer` | 无身份包，验证原有安装与基础功能 |
+| `IdentityTest` | `target\identity-test` | 用 SDK 生成轻量包并检查内外清单、图标、安装和无签名时的降级。不导入证书，不授予通知权限 |
+| `Signed` | `target\signed` | 正式候选，要求当前用户个人证书存储中有可信代码签名证书及可用私钥，验证证书和时间戳 |
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode IdentityTest
+pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode IdentityTest
+# 正式构建使用证书指纹，不把证书或密钥放入仓库。可用 -Timestamp 指定时间戳服务器。
+pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode Signed -SigningThumbprint $env:DISLAND_SIGNING_THUMBPRINT
+pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode Signed
+```
+
+正式包使用 [Windows 外部位置打包](https://learn.microsoft.com/zh-cn/windows/apps/dev-tools/winapp-cli/guides/sparse)，由 [身份包构建脚本](./scripts/build-identity.ps1) 生成并嵌入匹配的标识。[注册脚本](./scripts/identity.ps1) 通过系统自带的 Windows PowerShell 为当前用户注册、升级或注销。`disland.exe --check-identity` 返回 0 表示进程具有 Disland 包身份，返回 1 表示缺少身份。此检查不会启动窗口、读取通知或请求权限。正式发布须从确认后的 `release` 提交重建、复测，仅上传 `target\signed\<版本>` 下经过验证的安装包和校验文件。
 
 [安装测试](./scripts/test-installer.ps1)需使用未安装 Disland 的测试账户，会临时写入当前用户的开始菜单和 Windows 卸载列表。检测到现有安装或同名快捷方式时会停止。它会验证校验值、中文安装、英文重复安装、快捷方式、只读诊断、卸载和配置保留。手动验证升级时，先安装前一版本，再退出并运行新安装包，确认版本和阅读状态。
+
+可给安装测试增加 `-PreviousInstaller` 并传入旧安装包的完整路径，保留同目录的 `SHA256SUMS.txt`，检查覆盖升级。
 
 ## 验证
 
@@ -116,19 +148,27 @@ cargo build --release --locked
 pwsh -NoProfile -File .\scripts\test-windows.ps1 -Capture
 ```
 
-[窗口回归](./scripts/test-windows.ps1)需要 PowerShell 7.4+、交互桌面和至少 800 × 540 逻辑像素的主屏工作区。脚本使用独立模拟会话，测试收展、焦点、鼠标穿透、语言、筛选、续跑、问候、无效链接、已读持久化及退出。运行时请勿切换前台窗口。去掉 `-Capture` 可跳过截图，默认截图目录为 `target\windows-smoke`。
+[窗口回归](./scripts/test-windows.ps1)需要 PowerShell 7.4+、交互桌面和至少 800 × 540 逻辑像素的主屏工作区。脚本使用独立模拟会话，测试收展、焦点、鼠标穿透、语言、关闭接入时的通知偏好、筛选、续跑、问候、无效链接、已读持久化及退出。运行时请勿切换前台窗口。去掉 `-Capture` 可跳过截图，默认截图目录为 `target\windows-smoke`。
 
 手动检查时，切换中英文后核对托盘勾选、时间和错误提示，重启确认选择保留。在其他应用输入时等待任务完成，确认焦点不变。进入和退出全屏，在不同缩放的显示器间切换，检查顶部居中、挂绳位置和圆角外点穿。休眠恢复后确认任务继续更新，退出后确认原位置可点击。真实跳转仅用有权查看的会话测试。
 
 ### 界面测试与 README 配图
 
-可选的[界面测试](./scripts/test-bilingual-ui.cjs)使用 Node.js、已安装的 Microsoft Edge 和 Playwright Core。测试依赖仅装在 `target` 下。第二条命令检查两种语言、用时、筛选、焦点和窄屏布局。第三条命令会用模拟任务覆盖两套共 12 张 PNG，仅在需要更新配图时运行。
+可选的[界面测试](./scripts/test-bilingual-ui.cjs)使用 Node.js、已安装的 Microsoft Edge 和 Playwright Core。测试依赖仅装在 `target` 下。第二条命令检查两种语言、用时、筛选、焦点和窄屏布局。第三条命令会用模拟任务和通知覆盖两套共 18 张 PNG，仅在需要更新配图时运行。
 
 ```powershell
 npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
 node .\scripts\test-bilingual-ui.cjs
 node .\scripts\test-bilingual-ui.cjs --update-images
 ```
+
+[通知回归](./scripts/test-ui.cjs)复用上面的测试依赖，使用本地演示和虚构消息，不会启动真实客户端或读取 Windows 通知。截图写入 `target\ui-smoke`。
+
+```powershell
+node .\scripts\test-ui.cjs
+```
+
+**签名版人工验收**　在干净测试账户安装后，先检查 `--check-identity`。分别验证取消、拒绝和允许。用模拟通知验证新增、合并、移除、撤销授权时清空、重新开启不重播、锁屏休眠恢复和托盘退出。确认升级保留个人设置，卸载后没有残留包身份。无签名环境仅能验证界面、状态机和兼容路径。
 
 ## 参与开发
 

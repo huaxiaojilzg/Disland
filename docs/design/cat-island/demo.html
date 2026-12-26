@@ -28,6 +28,48 @@
     const names = english
       ? ['Fix login timeout','Improve search','Add unit tests','Update API docs','Review themes','Round corners']
       : ['修复登录超时','优化搜索体验','补齐单元测试','更新接口文档','整理主题配置','调整窗口圆角'];
+    const prefs = {enabled:false, preview:false, merge:true, followQuiet:true, seconds:4, whitelist:false};
+    const blocked = new Set(), allowed = new Set();
+    const sources = english ? {mail:{name:'Mail'}, calendar:{name:'Calendar'}, chat:{name:'Project chat'}} : {mail:{name:'邮件'}, calendar:{name:'日历'}, chat:{name:'项目群'}};
+    let sampleId = 0;
+    const samples = [];
+    function addMessage(source, title, body, age) {
+      const key = 'message-'+ ++sampleId;
+      samples.unshift({key,source,title,body,at:Date.now()-age*1000,unread:true});
+      return key;
+    }
+    function showMessages(keys=[]) {
+      for (const [id,s] of Object.entries(sources)) s.on = prefs.whitelist ? allowed.has(id) : !blocked.has(id);
+      const items = prefs.enabled ? samples.filter(m=>sources[m.source].on).map(m=>
+        prefs.preview ? {...m} : {...m, title:'',body:''}) : [];
+      window.disland.notifications(structuredClone({prefs,quiet:false,status:prefs.enabled?'live':'off',
+        packaged:true,inbox:{items,sources:prefs.enabled ? sources : {}}}),keys);
+    }
+    function simulateNotification() {
+      prefs.enabled = true;
+      if (!samples.length) {
+        addMessage('calendar',english?'Design review':'产品评审',english?'Today at 15:00 · Online':'今天 15:00 · 线上会议',180);
+        addMessage('mail',english?'Weekly report':'周报已送达',english?'The project update is ready.':'请查收本周项目进展。',65);
+      }
+      const keys = [addMessage('chat',english?'New design':'设计稿已更新',english?'Dark mode mockups are ready.':'已上传新的深色模式设计稿。',1),
+        addMessage('chat',english?'Alex':'小林',english?'Take a look at the new alerts.':'一起看看新的通知样式吧。',0)].reverse();
+      showMessages(keys);
+    }
+    function command({kind,key,on,seconds}) {
+      if (kind==='enable') prefs.enabled=true;
+      if (kind==='disable') prefs.enabled=false;
+      if (kind==='duration') prefs.seconds=seconds;
+      if (kind==='quiet') prefs.followQuiet=on;
+      if (['merge','preview','whitelist'].includes(kind)) prefs[kind]=on;
+      if (kind==='app') (prefs.whitelist?allowed:blocked)[prefs.whitelist===on?'add':'delete'](key);
+      if (kind==='resetApps') { prefs.whitelist=false; blocked.clear(); allowed.clear(); }
+      if (kind==='read' || kind==='readAll') {
+        for (const m of samples) if (kind==='readAll' || m.key===key) m.unread=false;
+      }
+      const index = samples.findIndex(m=>m.key===key);
+      if (kind==='dismiss' && index>=0) samples.splice(index,1);
+      showMessages();
+    }
     const make = (i, kind, age) => ({
       id:'demo-'+i+'/v'+serial, title:names[i], kind,
       phase:kind === 'running' ? 'running' : 'completed',
@@ -82,7 +124,9 @@
       queueMicrotask(() => {
         const task=items.find(t=>t.id===msg.id);
         if(msg.type==='ready') {
-          reset(); fit(); paint(); notify({ready:true});
+          reset(); fit(); paint(); showMessages(); notify({ready:true});
+        } else if(msg.type==='notification') {
+          command(msg.command);
         } else if (msg.type==='mark') {
           mark(task,msg.read);
           note(msg.read?'已读记录已更新。':'已手动保留未读。再打开一次，提醒仍会保留。');
@@ -109,7 +153,11 @@
     window.addEventListener('message',e=>{
       if(e.source!==parent || !e.data?.dislandControl || !window.disland) return;
       const {action}=e.data;
-      if (action==='settings') {
+      if (action==='notify') {
+        window.disland.rootView('compact');
+        simulateNotification();
+        note('模拟消息只在页面内显示。点击提醒或在速览点铃铛，可查看和管理通知。');
+      } else if (action==='settings') {
         window.disland.rootView('settings');
         note('选择界面语言，或点击整行切换小猫开关。演示只在当前页面内保留设置。');
       } else if(action==='resume') {
@@ -135,6 +183,7 @@
     });
   })();
   </script>
+  <script src="../../../ui/alerts.js"></script>
   <script src="../../../ui/island.js"></script>
 </body>
 </html>

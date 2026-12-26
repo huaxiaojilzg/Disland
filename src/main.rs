@@ -7,12 +7,26 @@ mod engine;
 mod events;
 mod language;
 mod model;
+mod notifications;
 mod settings;
 mod source;
 
 use std::{env, path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
+    // Used by the per-user installer after it has registered the external
+    // package. No first run, WebView or notification access in this process.
+    #[cfg(windows)]
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--check-identity")
+    {
+        return if desktop::has_identity() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let codex = env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {

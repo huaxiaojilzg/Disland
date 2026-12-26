@@ -1,5 +1,10 @@
 #requires -Version 7.4
-param([string] $Iscc)
+param(
+    [string] $Iscc,
+    [ValidateSet('Local','IdentityTest','Signed')][string]$Mode = 'Local',
+    [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningThumbprint,
+    [ValidatePattern('^https?://[a-zA-Z0-9._/-]+$')][string]$Timestamp = 'http://timestamp.digicert.com'
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -13,6 +18,15 @@ if (!$Iscc) {
 }
 if (!$Iscc) { throw 'Install Inno Setup 7 or specify -Iscc <path to ISCC.exe>.' }
 $Iscc = (Get-Item -LiteralPath $Iscc).FullName
+. "$PSScriptRoot\build-identity.ps1"
+if ($Mode -eq 'Signed') {
+    if (!$SigningThumbprint) { throw 'Signed builds require a trusted code signing certificate thumbprint.' }
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+    if (!$certificate.HasPrivateKey -or !$certificate.Verify() -or
+        '1.3.6.1.5.5.7.3.3' -notin $certificate.EnhancedKeyUsageList.ObjectId) {
+        throw 'Signing certificate is not usable or not trusted for code signing.'
+    }
+} elseif ($SigningThumbprint) { throw 'A signing certificate requires -Mode Signed.' }
 
 Push-Location -LiteralPath $root
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
@@ -32,11 +46,37 @@ try {
         throw 'Expected a stable major.minor.patch version in the Disland executable.'
     }
 
-    $output = Join-Path $root "target\installer\$version"
+    $location = @{ Local='installer'; Signed='signed'; IdentityTest='identity-test' }[$Mode]
+    $output = Join-Path $root "target\$location\$version"
     $name = "Disland-$version-windows-x64-setup"
-    & $Iscc /Q "/DAppVersion=$version" "/DAppExe=$($app.FullName)" "/O$output" "/F$name" "$PSScriptRoot\disland.iss"
+    $extra = @()
+    if ($Mode -ne 'Local') {
+        $sdk = Get-ChildItem -Directory -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64" |
+            Where-Object { Test-Path -LiteralPath "$($_.FullName)\makeappx.exe" } |
+            Sort-Object { [version]$_.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+        if (!$sdk) { throw 'Install Windows SDK with MakeAppx, mt and SignTool.' }
+        $publisher = if ($Mode -eq 'Signed') { $certificate.Subject } else { 'CN=Disland Test' }
+        $stage = New-DislandIdentity -Binary $app -Folder $output -Publisher $publisher -Sdk $sdk
+        $app = Get-Item -LiteralPath "$stage\disland.exe"
+        $extra += "/DIdentityDir=$stage"
+        if ($Mode -eq 'Signed') {
+            $tool = Join-Path $sdk 'signtool.exe'
+            foreach ($file in $app.FullName, "$stage\Disland.identity.msix") {
+                Protect-DislandFile $file $tool $SigningThumbprint $Timestamp
+            }
+            $script = Join-Path $stage 'identity.ps1'
+            Set-AuthenticodeSignature -FilePath $script -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer $Timestamp | Out-Null
+            Assert-DislandSignature $script $SigningThumbprint
+            $extra += '/DProductionSigning'
+            $extra += '/Sdislandsign="' + $tool + '" sign /fd SHA256 /sha1 ' + $SigningThumbprint +
+                ' /tr ' + $Timestamp + ' /td SHA256 $f'
+        }
+    }
+    & $Iscc /Q "/DAppVersion=$version" "/DAppExe=$($app.FullName)" "/O$output" "/F$name" @extra "$PSScriptRoot\disland.iss"
     if ($LASTEXITCODE) { throw 'Inno Setup compilation failed.' }
     $setup = Get-Item -LiteralPath "$output\$name.exe"
+    if ($Mode -eq 'Signed') { Assert-DislandSignature $setup.FullName $SigningThumbprint }
+    else { Write-Warning 'Local validation only. Do not publish unsigned builds.' }
     if ($setup.VersionInfo.FileVersionRaw -ne $app.VersionInfo.FileVersionRaw) {
         throw 'Installer and application versions differ.'
     }
