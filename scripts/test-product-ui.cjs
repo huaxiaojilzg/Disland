@@ -9,7 +9,7 @@ const {chromium} = require('../target/ui-tools/node_modules/playwright-core');
 const repo = path.resolve(__dirname,'..');
 const ui = f => fs.readFileSync(path.join(repo,'ui',f),'utf8');
 let html = ui('index.html').replace('__VERSION__',fs.readFileSync(path.join(repo,'Cargo.toml'),'utf8').match(/^version = "(.*?)"/m)[1]);
-for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','island.js']) {
+for (const file of ['island.css','strings.js','companion.js','support.js','alerts.js','system.js','island.js']) {
   html = html.replace('/* '+file+' */',() => ui(file));
 }
 const out = path.join(repo,'target','ui-smoke');
@@ -93,11 +93,20 @@ async function run() {
       await click('simulate');
       assert.match(await body(),en?/Completed · Read/:/已完成 · 已读/);
       for(const action of ['mark','viewed','open','recover']) assert.equal(await message(action),undefined);
-      // A tray request to leave the sample for Settings must land there.
+      // While the worker is still leaving the demo, incoming system samples
+      // must not show a live banner or assume the real settings DOM exists.
+      const emitVolume = () => page.evaluate(()=>window.disland.system(
+        {volume:true,followQuiet:true},{volume:{percent:48,muted:false},quiet:false},[{kind:'volume'}]));
+      await view('compact');
+      await emitVolume();
+      assert.equal(await page.locator('#flash').isVisible(),false);
       await view('settings');
+      await emitVolume();
       assert.deepEqual(await message('demo'),{type:'demo',active:false});
       await push(data);
       assert.equal(await page.locator('#island').getAttribute('data-view'),'settings');
+      assert.match(await page.locator('#system-status').innerText(),/1/);
+      await page.evaluate(()=>window.disland.system({followQuiet:true},null));
       await view('overview');
       await click('countsOnly');
       assert.deepEqual(await message('titles'),{type:'titles',visible:false});
@@ -179,6 +188,10 @@ async function run() {
       await push(data);
       assert.match(await body(),en?/Session folder access denied/:/会话目录无读取权限/);
       assert.match(await body(),en?/Not saved/:/未保存/);
+      await click('system');
+      assert.ok(await page.locator('.save-error').isVisible(),'system preferences need a storage warning');
+      await click('back');
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'system');
       await click('diagnose');
       await shot('diagnostics');
       assert.match(await body(),en?/Free up disk space/:/磁盘空间不足/);

@@ -10,7 +10,7 @@ Disland shows local Codex task status at the top of your Windows desktop. Blue m
 
 The screenshots show titles for sample tasks from the [offline demo](./docs/design/cat-island/demo.html?lang=en). After downloading the source, open `docs/design/cat-island/demo.html` in a browser and append `?lang=en` to the local URL for English sample titles. You can try the pull cord, switch languages and mark results as read without connecting to Codex.
 
-> **Version note**　This guide covers the 0.3.0 candidate. The public v0.2.7 build predates title privacy controls, the language selector and Windows notifications. Try the [offline demo](./docs/design/cat-island/index.html?lang=en) while signed notification access awaits validation.
+> **Version note**　This guide covers the 0.4.0 candidate. Windows notifications arrived in 0.3.0 and system status in 0.4.0. Both builds await signing and verification. The public v0.2.7 build predates these features, title privacy controls and the language selector. Try the [offline demo](./docs/design/cat-island/index.html?lang=en) with sample data.
 
 ## Install and launch
 
@@ -69,6 +69,26 @@ Disland saves your language and both cat preferences across restarts. The instal
 
 Disland uses [Windows Notification Listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) to sync current Windows app notifications. Custom popups and secure desktop prompts are outside its scope. Windows controls its own banners. Titles, messages, app icons and read status stay in memory. The sparse identity package requires Windows 10 version 2004 or later. If registration fails, Codex features still work, but notification access may be periodic or unavailable.
 
+## System status
+
+Open [System status](./docs/design/cat-island/en/system.png) under **Island settings**. Each of the seven sources starts off, including after upgrades. Enable the sources you want, or use **Enable all**. They work independently of Windows notification access. The panel shows current readings. Click a banner to reopen the panel.
+
+![Sample volume alert](./docs/design/cat-island/en/volume.png)
+
+| Source | What it shows |
+| --- | --- |
+| Output volume | Volume and mute for the default output. Repeated changes update one meter. |
+| Microphone mute | System mute of the default input. No audio capture. Mute inside a meeting app may differ. |
+| Power source | Connection to or removal of external power, with charge status where available. |
+| [Low battery](./docs/design/cat-island/en/battery.png) | One alert at or below 20% on battery. Connecting power or reaching 25% re-enables the alert. |
+| Network | Default Wi-Fi, Ethernet, cellular, local or offline status. Network names are never read. Changes between networks of the same type can go unnoticed. |
+| Bluetooth audio | Connected headphones and speakers reported by the classic Bluetooth API. LE-only devices may be unavailable. |
+| USB devices | Device arrivals, removals and swaps. A composite device counts once. |
+
+One banner appears at a time. Low battery takes priority, followed by mute and volume, power and connections, notifications, then task greetings. Up to five pending alerts expire after 6.5 seconds. Opening the panel, dragging, full-screen windows, startup and resume suppress stale banners. **Follow Do not disturb** defaults to silent updates if quiet status is unavailable.
+
+These read-only sources never change Windows settings. Only preferences are saved. There is no device or network history. Missing sources show **Unavailable** and recover without replaying old alerts. Turning off all sources releases subscriptions and stops polling. Windows still controls its own banners and volume indicator.
+
 ## Data and privacy
 
 Every two seconds, Disland checks local conversations. It reads titles from `session_index.jsonl` and task events from `rollout-*.jsonl` under `sessions`. It skips archives and recognized subagents. It doesn't read credentials, write to Codex or start another Codex service. There are no startup entries, global hotkeys or background services.
@@ -78,7 +98,7 @@ Every two seconds, Disland checks local conversations. It reads titles from `ses
 | Codex data | `%USERPROFILE%\.codex` | Set `CODEX_HOME` to the absolute directory containing `sessions` |
 | Disland data | `%LOCALAPPDATA%\Disland` | Set `DISLAND_DATA_DIR` to a separate writable absolute directory outside the Codex data directory |
 
-- `state.json` stores the `show_titles` preference, the `language` choice (`system`, `zh-CN` or `en`), cat preferences, alert settings, app identifier digests, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
+- `state.json` stores the `show_titles` preference, the `language` choice (`system`, `zh-CN` or `en`), cat preferences, system switches, alert settings, app identifier digests, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
 - The island shows status, elapsed time and the latest activity category. When titles are visible, missing names appear as **Untitled task**. It omits prompts, model replies and tool output. Disland saves your choice to show titles on a clean exit. If it cannot save or exits unexpectedly, titles stay hidden. When sharing your screen, hide task titles from the tray and switch off notification previews separately.
 - A new turn restarts the timer. Only an explicit completion, failure or interruption ends a task. After **30 minutes without activity** or an unknown outcome, the task moves to **Pending** with its last activity time. Pending tasks never trigger a success greeting. Activity, a delayed outcome or a new turn can update the task. The blue dot pulses every 2.4 seconds regardless of progress and stays still when offline.
 
@@ -86,7 +106,7 @@ Every two seconds, Disland checks local conversations. It reads titles from `ses
 
 - A connected folder can be empty. Start a task in Codex or try a sample to see how a task finishes. The sample never opens Codex or writes read markers. Exit it yourself or wait for a real task update. If only history is available, the overview reports **Connected. No new results.**
 - Open **Island settings → Diagnostics and recovery** to check the session folder, title index, log format and local settings independently. Use **Check again** after fixing a problem. Disland waits for incomplete lines and counts malformed records, oversized entries and unknown outcomes separately. Tasks keep updating without a title index. **Preview summary** lets you review the version, platform, status and counts before choosing to copy them.
-- **Back up and reset** saves an exact copy of the current settings file in `backups` inside the data folder, then resets read markers and cat preferences. Existing results become read history. If the backup fails, the operation stops. **Restore backup** preserves the current file and uses the most recent valid backup. Both actions require confirmation and hide task titles. Wait for the result before starting another recovery. A pending jump cannot mark a restored task as read. They leave the current language, notification preferences and Codex data intact. Backups may contain conversation IDs. Keep them private. The app preserves other compatible settings from the current file and pauses automatic writes for unsupported profile versions.
+- **Back up and reset** saves an exact copy of the current settings file in `backups` inside the data folder, then resets read markers and cat preferences. Existing results become read history. If the backup fails, the operation stops. **Restore backup** preserves the current file and uses the most recent valid backup. Both actions require confirmation and hide task titles. Wait for the result before starting another recovery. A pending jump cannot mark a restored task as read. They leave the current language, notification preferences, system switches and Codex data intact. Backups may contain conversation IDs. Keep them private. The app preserves other compatible settings from the current file and pauses automatic writes for unsupported profile versions.
 
 ### Troubleshooting
 
@@ -150,13 +170,21 @@ pwsh -NoProfile -File .\scripts\test-windows.ps1 -Capture
 
 The [read-only diagnostic tests](./scripts/test-check.ps1) use temporary fixtures for missing folders and indexes, empty history, unknown results, partial writes, invalid settings and redaction.
 
-The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interactive desktop and at least 800 × 540 logical pixels on the primary work area. It uses isolated sample sessions to test first launch, sample isolation, title privacy, pending tasks, backup and recovery, expansion, focus, click-through regions, languages, filters, new turns, greetings, invalid links, read markers and exit. Keep the test window in the foreground. Omit `-Capture` to skip screenshots in `target\windows-smoke`. Add `-ProductOnly` to run the first connection and recovery flows on their own. `-PostClicks` routes pointer input to the test process on an isolated Win32 desktop and also exercises the tray privacy command.
+The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interactive desktop and at least 800 × 540 logical pixels on the primary work area. It uses isolated sample sessions to test first launch, sample isolation, title privacy, pending tasks, backup and recovery, expansion, focus, click-through regions, languages, notification and system settings, filters, new turns, greetings, invalid links, read markers and exit. Keep the test window in the foreground. Omit `-Capture` to skip screenshots in `target\windows-smoke`. Add `-ProductOnly` to run the first connection and recovery flows on their own. `-PostClicks` routes pointer input to the test process on an isolated Win32 desktop and also exercises the tray privacy command.
 
 For a manual check, switch languages, inspect the checked tray item, times and error messages, then restart. Type in another app during a task completion and verify that focus stays there. Enter and leave full-screen mode. Switch between monitors with different scaling and check centering, cat alignment and click-through corners. Confirm refresh after sleep and check that the desktop is clickable after exit. Test real links only with conversations you are authorized to view.
 
+The [read-only hardware check](./src/desktop/system.rs) starts, reconnects and stops the sensors. It only prints availability. The Windows test also briefly enables these sources in its isolated profile. Neither test records audio, changes volume or networks, or requests notification access.
+
+```powershell
+cargo test --locked read_only_sensors -- --ignored --nocapture
+```
+
+On a test device, verify volume changes, speaker and microphone mute, power, low battery, network changes, Bluetooth audio and USB connections. Confirm that switching off a source stops its alerts and resuming never replays prior events.
+
 ### UI checks and README screenshots
 
-The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 18 README screenshots with fresh renders of the samples.
+The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 24 README screenshots with fresh renders of the samples.
 
 ```powershell
 npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
@@ -166,7 +194,7 @@ node .\scripts\test-bilingual-ui.cjs --update-images
 
 The [product tests](./scripts/test-product-ui.cjs) use the same dependencies. Run `node .\scripts\test-product-ui.cjs --matrix` to test both languages, the first-run choice, private accessible names, samples, pending results, failed links, previewed clipboard data and recovery. The layout matrix covers four main views at eight widths and ten simulated scale factors from 100% to 400%.
 
-The [notification tests](./scripts/test-ui.cjs) use the same dependencies with fictional notifications. Run `node .\scripts\test-ui.cjs` to check both languages, privacy controls, filtering, deletion and resizing without reading the Windows inbox.
+The [notification and system tests](./scripts/test-ui.cjs) use the same dependencies with fictional notifications and simulated device readings. Run `node .\scripts\test-ui.cjs` to check both languages, privacy controls, filtering, deletion and resizing without reading the Windows inbox.
 
 ## Contributing
 
@@ -179,7 +207,7 @@ git status --short --branch
 git switch -c docs/prototype-scope
 ```
 
-The [interactive design guide](./docs/design/cat-island/index.html) includes additional demo controls. The [Codex prototype](./docs/design/island-concepts/codex/README.md) and [early concepts](./docs/design/island-concepts/README.md) are design references. Music and Wi-Fi are concepts only.
+The [interactive design guide](./docs/design/cat-island/index.html) includes additional demo controls. The [Codex prototype](./docs/design/island-concepts/codex/README.md) and [early concepts](./docs/design/island-concepts/README.md) are design references. Music is still a design concept.
 
 ## License
 

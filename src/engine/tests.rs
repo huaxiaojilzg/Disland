@@ -820,7 +820,13 @@ fn tray_preferences_in_a_sample_never_create_a_reading_baseline() {
     engine.apply(Command::ToggleGreeting);
     engine.apply(Command::ToggleTether);
     engine.apply(Command::Titles(false));
+    let prefs = crate::system::Preferences {
+        network: true,
+        ..Default::default()
+    };
+    engine.apply(Command::System(prefs));
     let settings = Settings::load(&f.state).unwrap();
+    assert_eq!(settings.system, prefs);
     assert_eq!(settings.language, Language::English);
     assert_eq!(settings.show_titles, Some(false));
     assert!(settings.hide_tether && settings.mute_greeting);
@@ -828,33 +834,64 @@ fn tray_preferences_in_a_sample_never_create_a_reading_baseline() {
 }
 
 #[test]
+fn recovery_keeps_current_sensors_and_does_not_enable_older_selections() {
+    let f = Fixture::new();
+    f.baseline();
+    let mut engine = f.engine();
+    let initial = crate::system::Preferences {
+        volume: true,
+        microphone: true,
+        follow_quiet: false,
+        ..Default::default()
+    };
+    engine.apply(Command::System(initial));
+    let reset = engine.apply(Command::Recover { restore: false });
+    assert_eq!(reset.system, initial);
+    assert_eq!(Settings::load(&f.state).unwrap().system, initial);
+    let current = crate::system::Preferences {
+        battery: true,
+        ..Default::default()
+    };
+    engine.apply(Command::System(current));
+    let restored = engine.apply(Command::Recover { restore: true });
+    assert_eq!(restored.system, current);
+    assert!(
+        !restored
+            .page_json(false, false)
+            .unwrap()
+            .contains("microphone")
+    );
+    assert_eq!(f.engine().apply(Command::Refresh).system, current);
+}
+
+#[test]
 fn compatible_extensions_survive_preference_changes_reset_and_restore() {
     let f = Fixture::new();
     fs::create_dir_all(f.state.parent().unwrap()).unwrap();
-    let extra = serde_json::json!({"volume":true, "microphone":false, "followQuiet":true});
+    let extra = serde_json::json!({"visible":true, "otherOption":false, "quiet":true});
     let profile = serde_json::json!({
-        "language":"en", "system":extra, "theme":"cloud", "marks":{"earlier/turn":false}
+        "language":"en", "otherPreferences":extra, "theme":"cloud", "marks":{"earlier/turn":false}
     });
     fs::write(&f.state, profile.to_string()).unwrap();
     let mut engine = f.engine();
     let read =
         || serde_json::from_slice::<serde_json::Value>(&fs::read(&f.state).unwrap()).unwrap();
     let board = engine.apply(Command::Titles(false));
-    assert_eq!(read()["system"], extra);
+    assert_eq!(read()["otherPreferences"], extra);
     assert!(read().get("theme").is_none());
     assert!(
         !board
             .page_json(false, false)
             .unwrap()
-            .contains("microphone")
+            .contains("otherOption")
     );
     engine.apply(Command::Recover { restore: false });
-    assert_eq!(read()["system"], extra);
+    assert_eq!(read()["otherPreferences"], extra);
     assert!(read()["marks"].as_object().unwrap().is_empty());
     let mut current = read();
-    current["system"]["volume"] = false.into();
+    current["otherPreferences"]["visible"] = false.into();
     fs::write(&f.state, current.to_string()).unwrap();
     engine.apply(Command::Recover { restore: true });
-    assert_eq!(read()["system"], current["system"]);
+    assert_eq!(read()["otherPreferences"], current["otherPreferences"]);
     assert_eq!(read()["marks"]["earlier/turn"], false);
 }

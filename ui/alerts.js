@@ -18,7 +18,8 @@ flash.hidden = true;
 flash.setAttribute('role','status');
 flash.setAttribute('aria-live','polite');
 let flashTimer = 0;
-let flashKeys = [];
+let activeFlash = null;
+const flashQueue = [];
 let deferredNotices = false;
 
 function senderIcon(source) {
@@ -29,44 +30,119 @@ function senderIcon(source) {
   return `<span class="sender" aria-hidden="true">${escapeText([...source.name][0] || '•')}</span>`;
 }
 
-function silence() {
+// Keep one visible banner. The queue stores references to live data, never
+// rendered private text. A burst replaces a pending alert from the same source.
+function clearBanner() {
   clearTimeout(flashTimer);
   flashTimer = 0;
-  flashKeys = [];
+  activeFlash = null;
   flash.hidden = true;
   flash.replaceChildren();
+}
+
+function silence() {
+  flashQueue.length = 0;
+  clearBanner();
   endGreeting();
+}
+
+function canFlash() {
+  return board && !board.demo && !drag && !document.hidden && current().view === 'compact' && areaHeight >= 180;
+}
+
+function showBanner(entry) {
+  if (entry.expires <= performance.now() || !canFlash()) return false;
+  const html = entry.type === 'notice' ? noticeMarkup(entry.keys) : systemMarkup(entry);
+  if (!html) return false;
+  endGreeting();
+  activeFlash = entry;
+  flash.innerHTML = html;
+  flash.hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(removeFlash, entry.duration);
+  measure();
+  return true;
 }
 
 function removeFlash() {
   flashTimer = 0;
-  if (!drag) { silence(); measure(); }
+  if (drag) return; // Keep the grip anchored until pointer release.
+  clearBanner();
+  while (flashQueue.length) {
+    if (showBanner(flashQueue.shift())) return;
+  }
+  measure();
+}
+
+function queueFlash(entry) {
+  if (!canFlash()) return;
+  discardBanners(item => item!==activeFlash && item.expires <= performance.now());
+  const index = flashQueue.findIndex(item => item.id === entry.id);
+  const pending = index === -1 ? null : flashQueue.splice(index,1)[0];
+  const same = activeFlash?.id === entry.id;
+  const old = same ? activeFlash : pending;
+  const now = performance.now();
+  if (entry.keys && old && old.expires > now) {
+    entry.keys = [...new Set([...entry.keys,...old.keys])];
+  }
+  entry.expires = now + 6500;
+  if (!activeFlash || same || entry.priority > activeFlash.priority) {
+    const previous = activeFlash;
+    if (showBanner(entry) && !same && previous?.type === 'notice') {
+      flashQueue.unshift(previous);
+    }
+  } else {
+    flashQueue.push(entry);
+  }
+  flashQueue.sort((a,b) => b.priority - a.priority);
+  if (flashQueue.length > 5) flashQueue.length = 5;
+}
+
+function discardBanners(test) {
+  for (let i=flashQueue.length-1; i>=0; i--) {
+    if (test(flashQueue[i])) flashQueue.splice(i,1);
+  }
+  if (activeFlash && test(activeFlash)) {
+    clearBanner();
+    if (!drag) removeFlash();
+  }
 }
 
 function noticeBanner(keys) {
-  if (!keys.length || !board || board.demo || drag || document.hidden ||
-      current().view !== 'compact' || areaHeight < 180) return;
-  const first = noticeItem(keys[0]);
-  if (!first) return;
-  endGreeting();
+  if (!canFlash()) return;
+  const groups = new Map();
+  for (const key of keys) {
+    const item = noticeItem(key);
+    if (!item?.unread) continue;
+    const id = notices.prefs.merge ? item.source : item.key;
+    if (!groups.has(id)) groups.set(id,[]);
+    groups.get(id).push(key);
+  }
+  for (const [id,items] of groups) {
+    queueFlash({type:'notice', id:'notice-'+id, keys:items, priority:40, duration:notices.prefs.seconds*1000});
+  }
+}
+
+function noticeMarkup(keys) {
+  if (!notices.prefs.enabled || (notices.prefs.followQuiet && notices.quiet !== false)) return '';
+  const rows = keys.map(noticeItem).filter(n=>n?.unread);
+  if (!rows.length) return '';
+  const first = rows[0];
   const source = notices.inbox.sources[first.source];
-  const same = key => noticeItem(key)?.source === first.source;
-  flashKeys = notices.prefs.merge ? [...new Set([...keys,...flashKeys].filter(same))] : [first.key];
-  const summary = flashKeys.length > 1 ? copy.notice.newCount(flashKeys.length) : (previewText(first) || copy.notice.one);
-  flash.innerHTML = `<button data-action="notifications" class="flash-row">
+  const summary = rows.length > 1 ? copy.notice.newCount(rows.length) : (previewText(first) || copy.notice.one);
+  return `<button data-action="notifications" class="flash-row">
     ${senderIcon(source)}<span class="flash-copy"><b class="clip">${escapeText(source.name)}</b>
     <span class="clip">${escapeText(summary)}</span></span>${icon('arrow')}</button>`;
-  flash.hidden = false;
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(removeFlash, notices.prefs.seconds*1000);
-  measure();
 }
 
 function notifications(next, keys=[]) {
   const old = notices;
   notices = next;
-  if (flashKeys.length && (flashKeys.some(key => !noticeItem(key)) ||
-      (old.prefs.preview && !next.prefs.preview) || (next.prefs.followQuiet && next.quiet !== false))) silence();
+  discardBanners(entry => {
+    if (entry.type==='system') return systemPrefs.followQuiet && next.quiet===true;
+    return !next.prefs.enabled || entry.keys.some(key => !noticeItem(key)?.unread) ||
+      (old.prefs.preview && !next.prefs.preview) || (next.prefs.followQuiet && next.quiet !== false);
+  });
   if (!board) return;
   if (drag && next.prefs.enabled && (!old.prefs.preview || next.prefs.preview)) {
     deferredNotices = true;

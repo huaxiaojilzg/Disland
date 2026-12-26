@@ -2,6 +2,7 @@ mod client;
 mod links;
 mod notifications;
 mod screen;
+mod system;
 mod tray;
 mod window;
 
@@ -37,6 +38,8 @@ const METRICS: u32 = WM_APP + 4;
 const ACTIVATE: u32 = WM_APP + 5;
 const RESTORE_TRAY: u32 = WM_APP + 6;
 const RESUME: u32 = WM_APP + 7;
+const DEVICES_CHANGED: u32 = WM_APP + 8;
+const POWER_CHANGED: u32 = WM_APP + 9;
 const TIMER: usize = 1;
 const CHECK_FOCUS: usize = 2;
 const SETTLE_REGION: usize = 3;
@@ -94,6 +97,7 @@ fn html() -> String {
         .replace("/* strings.js */", include_str!("../../ui/strings.js"))
         .replace("/* companion.js */", include_str!("../../ui/companion.js"))
         .replace("/* alerts.js */", include_str!("../../ui/alerts.js"))
+        .replace("/* system.js */", include_str!("../../ui/system.js"))
         .replace("/* island.js */", include_str!("../../ui/island.js"))
 }
 
@@ -144,6 +148,10 @@ enum PageEvent {
     SetLanguage {
         language: Language,
     },
+    System {
+        setting: crate::system::Setting,
+        on: bool,
+    },
     Notification {
         command: notifications::Action,
     },
@@ -156,6 +164,7 @@ enum Update {
     Tasks(Board),
     Opened(links::Outcome),
     Notifications(notifications::Event),
+    System(system::Sample),
 }
 
 struct PendingOpen {
@@ -196,6 +205,7 @@ struct App<'a> {
     screen: Screen,
     worker: &'a Worker,
     center: notifications::Center,
+    system: system::Panel,
     opener: links::Opener,
     opening: Option<PendingOpen>,
     force_hide: bool,
@@ -208,6 +218,29 @@ struct App<'a> {
 }
 
 impl App<'_> {
+    fn send_system(&self, changes: &[crate::system::Change]) {
+        if !self.ready {
+            return;
+        }
+        let changes = if !changes.is_empty()
+            && !self.hidden
+            && self.compact()
+            && self.system.may_alert()
+            && notifications::shell_allows_alerts()
+            && !self.screen.covered(self.hwnd)
+        {
+            changes
+        } else {
+            &[]
+        };
+        let payload = (&self.system.prefs, &self.system.tracker.last, changes);
+        if let Ok(json) = serde_json::to_string(&payload) {
+            let _ = self
+                .webview
+                .evaluate_script(&format!("window.disland.system(...{json})"));
+        }
+    }
+
     fn send_notifications(&self, arrivals: &[String]) {
         if !self.ready {
             return;
@@ -344,6 +377,7 @@ impl App<'_> {
             Choice::HideTitles => self.titles(false),
             Choice::Refresh => {
                 self.center.refresh(false);
+                self.system.refresh(system::Signal::Refresh);
                 let _ = self.worker.sender.send(Command::Retry);
             }
             Choice::Tether => {
@@ -364,9 +398,25 @@ impl App<'_> {
             Update::Notifications(_) | Update::Page(PageEvent::Notification { .. }) => {
                 self.notification_update(update)
             }
+            Update::System(sample) => {
+                if let Some(changes) = self.system.accept(sample) {
+                    self.send_system(&changes);
+                }
+            }
+            Update::Page(PageEvent::System { setting, on }) => {
+                let mut prefs = self.system.prefs;
+                prefs.set(setting, on);
+                if self.system.prefs != prefs {
+                    self.system.configure(prefs);
+                    let _ = self.worker.sender.send(Command::System(prefs));
+                }
+                self.send_system(&[]);
+            }
             Update::Tasks(board) => {
                 if self.board.is_none() {
                     self.center.restore(board.notifications.clone());
+                    self.system.configure(board.system);
+                    self.send_system(&[]);
                     self.send_notifications(&[]);
                 }
                 let completions = self
@@ -400,6 +450,7 @@ impl App<'_> {
                 self.ready = true;
                 self.send_area();
                 self.send_tasks(0);
+                self.send_system(&[]);
                 self.send_notifications(&[]);
             }
             Update::Page(PageEvent::Layout {
@@ -498,6 +549,7 @@ impl App<'_> {
             }
             Update::Page(PageEvent::Refresh) => {
                 self.center.refresh(false);
+                self.system.refresh(system::Signal::Refresh);
                 let _ = self.worker.sender.send(Command::Retry);
             }
             Update::Page(PageEvent::ToggleTether {}) => {
@@ -532,8 +584,18 @@ impl App<'_> {
             if msg.hwnd == self.hwnd {
                 match msg.message {
                     WAKE => continue,
+                    DEVICES_CHANGED => {
+                        self.system.refresh(system::Signal::Devices);
+                        continue;
+                    }
+                    POWER_CHANGED => {
+                        self.system.refresh(system::Signal::Power);
+                        continue;
+                    }
                     RESUME => {
                         self.center.refresh(true);
+                        self.system.configure(self.system.prefs);
+                        self.send_system(&[]);
                         if self.ready {
                             let _ = self.webview.evaluate_script("window.disland.silence()");
                         }
@@ -661,6 +723,8 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Startup> {
     let opener = links::Opener::start(move |result| forward(Update::Opened(result)));
     let forward = notify.clone();
     let center = notifications::Center::new(move |event| forward(Update::Notifications(event)));
+    let forward = notify.clone();
+    let system = system::Panel::new(move |sample| forward(Update::System(sample)));
     let mut context = WebContext::new(Some(web_data));
     // WebView2 reports NavigateToString as a data URI at navigation start,
     // then exposes about:blank as the document URL. Never allow a second page.
@@ -698,6 +762,7 @@ pub fn run(root: PathBuf, data: &Path) -> Result<(), Startup> {
         screen,
         worker: &worker,
         center,
+        system,
         opener,
         opening: None,
         force_hide: false,
@@ -745,6 +810,9 @@ mod tests {
             r#"{"type":"notification","command":{"kind":"enable","silent":true}}"#,
             r#"{"type":"notification","command":{"kind":"dismiss","id":1}}"#,
             r#"{"type":"notification","command":{"kind":"clearAll"}}"#,
+            r#"{"type":"system","setting":"volume","on":true,"level":95}"#,
+            r#"{"type":"system","setting":"microphone","on":"true"}"#,
+            r#"{"type":"system","setting":"record","on":true}"#,
             r#"{"type":"notification","command":{"kind":"app","key":"a","on":"true"}}"#,
             r#"{"type":"toggleTether","path":"other"}"#,
             r#"{"type":"toggleGreeting","id":"job/one"}"#,

@@ -108,6 +108,8 @@ pub struct Board {
     // only gets the filtered view, never the saved application identifiers.
     #[serde(skip)]
     pub notifications: crate::notifications::Preferences,
+    #[serde(skip)]
+    pub system: crate::system::Preferences,
     pub health: Health,
     pub last_sync: Option<u64>,
     pub report: Report,
@@ -208,6 +210,7 @@ impl Board {
             hide_tether: settings.hide_tether,
             mute_greeting: settings.mute_greeting,
             notifications: settings.notifications.clone(),
+            system: settings.system,
             ..Self::default()
         }
     }

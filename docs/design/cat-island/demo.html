@@ -71,6 +71,26 @@
       if (kind==='dismiss' && index>=0) samples.splice(index,1);
       showMessages();
     }
+    const sensors = ['volume','microphone','power','battery','network','bluetooth','usb'];
+    const options = {followQuiet:true};
+    const state = {volume:{percent:64,muted:false},microphone:false,power:{plugged:true,percent:73,charging:true},
+      network:'wifi',bluetooth:1,usb:3,quiet:false};
+    function showSystem(changes=[]) {
+      window.disland.system(structuredClone(options),structuredClone(state),changes);
+    }
+    function toggleSensor(setting,on) {
+      if (setting==='all') sensors.forEach(name=>options[name]=on);
+      else options[setting]=on;
+      showSystem();
+    }
+    function simulateStatus(kind) {
+      window.disland.rootView('compact');
+      options[kind]=true;
+      if (kind==='battery') state.power={plugged:false,charging:false,percent:18};
+      if (kind==='power') state.power={plugged:true,charging:true,percent:73};
+      if (kind==='microphone') state.microphone=!state.microphone;
+      showSystem([{kind,added:1,removed:0}]);
+    }
     const make = (i, kind, age) => ({
       id:'demo-'+i+'/v'+serial, title:names[i], kind,
       phase:kind === 'running' ? 'running' : 'completed',
@@ -127,7 +147,9 @@
       queueMicrotask(() => {
         const task=items.find(t=>t.id===msg.id);
         if(msg.type==='ready') {
-          reset(); fit(); paint(); showMessages(); notify({ready:true});
+          reset(); fit(); paint(); showMessages(); showSystem(); notify({ready:true});
+        } else if(msg.type==='system') {
+          toggleSensor(msg.setting,msg.on);
         } else if(msg.type==='notification') {
           command(msg.command);
         } else if (msg.type==='titles') {
@@ -170,7 +192,10 @@
     window.addEventListener('message',e=>{
       if(e.source!==parent || !e.data?.dislandControl || !window.disland) return;
       const {action}=e.data;
-      if (action==='notify') {
+      if (sensors.includes(action)) {
+        simulateStatus(action);
+        note('这是模拟的系统状态。点击提醒可查看开关，演示不会读取或改变电脑设置。');
+      } else if (action==='notify') {
         window.disland.rootView('compact');
         simulateNotification();
         note('模拟消息只在页面内显示。点击提醒或在速览点铃铛，可查看和管理通知。');
@@ -202,6 +227,7 @@
   </script>
   <script src="../../../ui/support.js"></script>
   <script src="../../../ui/alerts.js"></script>
+  <script src="../../../ui/system.js"></script>
   <script src="../../../ui/island.js"></script>
 </body>
 </html>

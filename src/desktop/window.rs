@@ -30,6 +30,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_ACTIVATE if (wp & 0xffff) == WA_INACTIVE as usize => {
                 PostMessageW(hwnd, BLUR, 0, 0);
             }
+            WM_DEVICECHANGE => {
+                PostMessageW(hwnd, super::DEVICES_CHANGED, 0, 0);
+            }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_POWERBROADCAST => {
                 if msg == WM_POWERBROADCAST
                     && matches!(
@@ -38,6 +41,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     )
                 {
                     PostMessageW(hwnd, super::RESUME, 0, 0);
+                }
+                if msg == WM_POWERBROADCAST && wp as u32 == PBT_APMPOWERSTATUSCHANGE {
+                    PostMessageW(hwnd, super::POWER_CHANGED, 0, 0);
                 }
                 PostMessageW(hwnd, METRICS, 0, 0);
             }
