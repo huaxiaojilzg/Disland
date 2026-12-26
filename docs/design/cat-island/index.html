@@ -19,7 +19,7 @@
       Disland
     </a>
     <nav aria-label="章节"><a href="#try">试用</a><a href="#rules">状态规则</a><a href="#motion">拉绳与动效</a><a href="#roadmap">开发路线</a><a href="#verify">验收</a></nav>
-    <span class="version">Windows &nbsp; / &nbsp; 0.3.0</span>
+    <span class="version">Windows &nbsp; / &nbsp; 0.4.0</span>
   </div>
 </header>
 <main class="site" id="top">
@@ -61,6 +61,8 @@
       <div class="controls" aria-label="演示操作">
         <button class="primary" data-try="finish">模拟完成</button>
         <button data-try="notify">模拟通知</button>
+        <button data-try="volume">模拟音量</button>
+        <button data-try="battery">模拟低电量</button>
         <button data-try="resume">同一会话再发消息</button>
         <button data-try="overview">展开速览</button>
         <button data-try="list">更多任务</button>
@@ -199,8 +201,8 @@
   <section class="chapter" id="roadmap">
     <div class="section-head">
       <p class="eyebrow">04 &nbsp;/&nbsp; NEXT STEPS</p>
-      <h2>接下来先做好「找到任务」</h2>
-      <p>0.3.0 加入 Windows 通知。点击「模拟通知」体验合并提醒，在速览点铃铛管理消息。演示只使用虚构数据，不会请求系统授权。下列建议的时间包含开发和回归。</p>
+      <h2>从 Windows 通知到系统状态</h2>
+      <p>0.3.0 加入 Windows 通知。0.4.0 加入音量、电源、网络和设备状态。点「模拟通知」「模拟音量」或「模拟低电量」体验提醒。演示只使用虚构数据，不会请求系统授权。下面是后续方向。</p>
     </div>
     <div class="milestones">
       <article>
@@ -221,7 +223,7 @@
       </article>
       <article>
         <div class="stage-id"><span>可选 05</span><small>5 – 8 人日</small></div>
-        <div><h3>把 Wi-Fi 和音乐留在第二层</h3><p>先抽出可开关的系统事件来源。展开后通过分区按钮查看网络连接状态和系统媒体会话，首期只读。切歌、播放与暂停另做能力检查。用户启用后才请求相应能力，权限不足只显示「不可用」，不记录历史网络或曲目。</p><p><b>验收</b> 无网卡、无播放器、权限被拒、设备切换时 Codex 三列正常工作。禁用后立即释放订阅，任务完成不打断媒体操作。</p></div>
+        <div><h3>在系统状态之外探索媒体会话</h3><p>网络状态已在设置页单独提供。下一阶段可增加独立的媒体会话入口，首期只读。切歌、播放与暂停另做能力检查。用户启用后才请求相应能力，权限不足只显示「不可用」，不记录历史网络或曲目。</p><p><b>验收</b> 无网卡、无播放器、权限被拒、设备切换时 Codex 三列正常工作。禁用后立即释放订阅，任务完成不打断媒体操作。</p></div>
       </article>
     </div>
     <p class="callout"><strong>交付节奏</strong> 前三项合计约 7 – 10 人日。建议先验证跳转和任务查找，再单独试用新的猫咪动作。系统接入需另行确认权限和兼容性，尚未计入这轮工作量。</p>
@@ -264,7 +266,7 @@ window.addEventListener('message',event=>{
     sample.lang=locale;
     sample.textContent=locale==='en'?'Offline demo · Sample tasks':'本地演示 · 不连接 Codex';
   }
-  if(Number.isFinite(height)) desk.style.setProperty('--height', Math.max(290,Math.min(height,600)+35)+'px');
+  if(Number.isFinite(height)) desk.style.setProperty('--height', Math.max(290,Math.min(height,720)+35)+'px');
   if(note) hint.textContent=note;
 });
 document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.target='_blank'; a.rel='noreferrer'});

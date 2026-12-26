@@ -16,8 +16,8 @@ use windows::{
     Security::Cryptography::{Core::HashAlgorithmProvider, CryptographicBuffer},
     Storage::Streams::{Buffer, InputStreamOptions},
     UI::Notifications::{
-        KnownNotificationBindings, NotificationKinds, ToastNotificationManager,
-        ToastNotificationMode, UserNotification, UserNotificationChangedEventArgs,
+        KnownNotificationBindings, NotificationKinds, UserNotification,
+        UserNotificationChangedEventArgs,
     },
     Win32::{Foundation::E_ABORT, System::WinRT::RO_INIT_MULTITHREADED},
     core::{Result, h},
@@ -279,10 +279,7 @@ impl Session<'_> {
         }
         // Keep the in-session directory for unmuting previously seen senders.
         inbox.sources = self.sources.clone();
-        let quiet = ToastNotificationManager::GetDefault()
-            .and_then(|manager| manager.NotificationMode())
-            .ok()
-            .map(|mode| mode != ToastNotificationMode::Unrestricted);
+        let quiet = super::quiet_mode();
         Ok(Sample {
             inbox,
             live: self.live,

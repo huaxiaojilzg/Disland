@@ -4,6 +4,25 @@
 // original language and are escaped at the point of rendering.
 const messages = {
   'zh-CN': {
+    signals:{
+      title:'系统状态', off:'按需开启音量、电源、网络和设备提醒', count:n => '已开启 '+n+' 项提醒',
+      enableAll:'全部开启', disableAll:'全部关闭', unavailable:'当前不可用', checking:'正在读取状态',
+      intro:'只读已选状态。不录音，不留设备或网络记录。',
+      labels:{volume:'输出音量', microphone:'麦克风静音', power:'电源连接', battery:'低电量',
+        network:'网络连接', bluetooth:'蓝牙音频', usb:'USB 设备', followQuiet:'跟随系统请勿打扰'},
+      hints:{volume:'音量调整和扬声器静音', microphone:'默认输入设备的静音状态', power:'接通或断开外接电源',
+        battery:'使用电池且电量降至 20% 时提醒', network:'Wi-Fi、联网与断开', bluetooth:'经典蓝牙耳机与音箱',
+        usb:'接入、移除与更换设备', followQuiet:'勿扰时只更新本页状态'},
+      links:{offline:'网络已断开',local:'仅本地网络',wifi:'Wi-Fi 已连接',wifiLocal:'Wi-Fi 暂无互联网',
+        ethernet:'以太网已连接',cellular:'移动网络已连接',internet:'已连接互联网'},
+      muted:'已静音', unmuted:'未静音', micOff:'麦克风已静音', micOn:'麦克风已取消静音',
+      connected:'已接通电源', unplugged:'已断开外接电源', charging:'正在充电', onBattery:'正在使用电池',
+      low:'电量偏低', level:'剩余电量', batteryHint:'降至 20% 时提醒', none:'未连接设备',
+      devices:n => '已连接 '+n+' 台', swap:(a,r) => '接入 '+a+' 台，移除 '+r+' 台',
+      added:n => '已接入 '+n+' 台', removed:n => '已移除 '+n+' 台',
+      paired:n => '已连接 '+n+' 台', lost:n => '已断开 '+n+' 台',
+      quiet:'请勿打扰已开启，仅更新状态', unknown:'勿扰状态未知，仅更新状态'
+    },
     notice:{
       state:{
       off:'未开启', requesting:'等待 Windows 授权', connecting:'正在连接',
@@ -102,6 +121,25 @@ const messages = {
     }
   },
   en: {
+    signals:{
+      title:'System status', off:'Choose sound, power, network and device alerts', count:n => n===1?'1 alert enabled':n+' alerts enabled',
+      enableAll:'Enable all', disableAll:'Disable all', unavailable:'Unavailable', checking:'Checking status',
+      intro:'Only enabled sources are checked. Disland never records audio or saves device names or network history.',
+      labels:{volume:'Output volume', microphone:'Microphone mute', power:'Power source', battery:'Low battery',
+        network:'Network', bluetooth:'Bluetooth audio', usb:'USB devices', followQuiet:'Follow Do not disturb'},
+      hints:{volume:'Volume changes and speaker mute', microphone:'Mute state of the default input device',
+        power:'Connect or disconnect power', battery:'Alerts at 20% or below on battery',
+        network:'Wi-Fi and internet connectivity', bluetooth:'Classic Bluetooth headphones and speakers',
+        usb:'Device arrivals, removals and swaps', followQuiet:'Update silently while Do not disturb is on'},
+      links:{offline:'Disconnected',local:'Local network only',wifi:'Wi-Fi connected',wifiLocal:'Wi-Fi without internet',
+        ethernet:'Ethernet connected',cellular:'Cellular connected',internet:'Online'},
+      muted:'Muted', unmuted:'Unmuted', micOff:'Microphone muted', micOn:'Microphone unmuted',
+      connected:'Power connected', unplugged:'Power disconnected', charging:'Charging', onBattery:'On battery',
+      low:'Low battery', level:'Battery remaining', batteryHint:'Alert at 20%', none:'No devices connected',
+      devices:n => n+' connected', swap:(a,r) => a+' added, '+r+' removed',
+      added:n => n+' added', removed:n => n+' removed', paired:n => n+' connected', lost:n => n+' disconnected',
+      quiet:'Do not disturb is on. Updating silently.', unknown:'Quiet status unknown. Updating silently.'
+    },
     notice:{
       state:{
         off:'Off', requesting:'Waiting for permission', connecting:'Connecting',

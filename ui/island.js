@@ -3,6 +3,15 @@
 let copy;
 const taskTitle = task => task.title || copy.untitled;
 const paths = {
+  signals:'M3 12h4l3-8 4 16 3-8h4',
+  volume:'M3 9v6h4l5 4V5L7 9H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
+  muted:'M3 9v6h4l5 4V5L7 9H3Zm13 1 5 5m0-5-5 5',
+  microphone:'M9 5a3 3 0 1 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8',
+  power:'M8 3v5m8-5v5M5 8h14v2a7 7 0 0 1-14 0zM12 17v4',
+  battery:'M4 6h14q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2zM22 10v4M6 10v4',
+  network:'M2 8a15 15 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.01',
+  bluetooth:'m6 6 12 12-6 4V2l6 4L6 18',
+  usb:'M12 19V3m0 0-2 3m2-3 2 3m-2 10-6-4V9m6 4 6-4V7m-8 14a2 2 0 1 0 4 0 2 2 0 1 0-4 0M5 9h2m10-3h2v2h-2z',
   bell:'M18 9a6 6 0 1 0-12 0c0 6-3 7-3 8h18c0-1-3-2-3-8M10 20q2 2 4 0',
   stack:'m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
   eye:'M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -245,6 +254,9 @@ function settingsView() {
       <button class="option" data-action="notificationSettings" aria-label="${copy.notice.settings}">
         <span class="option-symbol">${icon('bell')}</span>
         <span>${copy.notice.windows}<small id="notice-status"></small></span>${icon('arrow')}</button>
+      <button class="option" data-action="system" aria-label="${copy.signals.title}">
+        <span class="option-symbol">${icon('signals')}</span>
+        <span>${copy.signals.title}<small id="system-status"></small></span>${icon('arrow')}</button>
     </div>
     <div class="save-error" role="status" hidden>${copy.saveFailed}</div>`;
 }
@@ -310,7 +322,9 @@ function render(focusSelector, animate=false) {
   island.dataset.issue = Boolean(issueText());
   root.classList.toggle('nap', board.shortlist.length === 0 && !issueText());
   island.style.setProperty('--cols', Math.max(1, Math.min(board.shortlist.length, slots)));
-  if (noticeViews.includes(screen.view)) {
+  if (screen.view === 'system') {
+    renderSystem(screen);
+  } else if (noticeViews.includes(screen.view)) {
     content.innerHTML = renderNotices(screen);
   } else if (screen.view === 'list') {
     content.innerHTML = listView(screen.filter);
@@ -324,6 +338,7 @@ function render(focusSelector, animate=false) {
       button.setAttribute('aria-pressed',String(button.dataset.language === board.language));
     }
     content.querySelector('#notice-status').textContent = noticeStatus();
+    content.querySelector('#system-status').textContent = systemSummary();
     content.querySelector('[data-action=toggleTether]').setAttribute('aria-checked',String(!board.hideTether));
     content.querySelector('[data-action=toggleGreeting]').setAttribute('aria-checked',String(!board.muteGreeting));
     content.querySelector('.save-error').hidden = !board.saveFailed;
@@ -354,7 +369,7 @@ function rememberPosition() {
 
 function focusKey() {
   const data = document.activeElement?.dataset;
-  for (const key of ['task','open','filter','action','language','sender','mode','notice','notify','duration','group']) {
+  for (const key of ['task','open','filter','action','language','system','sender','mode','notice','notify','duration','group']) {
     if (data?.[key]) return `[data-${key}="${CSS.escape(data[key])}"]`;
   }
 }
@@ -457,7 +472,7 @@ island.addEventListener('click', event => {
   const screen = current();
   rememberPosition();
   adoptPending();
-  if (notificationClick(button)) return;
+  if (systemClick(button) || notificationClick(button)) return;
   if (open) {
     if (opening) return;
     opening = {id:open, origin:screen};
@@ -532,5 +547,5 @@ setInterval(() => {
   }
 }, 1000);
 new ResizeObserver(() => { if (board) measure(); }).observe(island);
-window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, silence});
+window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, system, silence});
 send({type:'ready',outline:kittenOutline()});

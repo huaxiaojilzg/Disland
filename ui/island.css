@@ -325,3 +325,33 @@ body:has(#flash:not([hidden])) #tether .happy { opacity:0 }
   .notice-row { padding:10px; gap:7px }
   .notice-row > svg { display:none }
 }
+
+/* Live system settings and the compact, read-only level meter. */
+[data-view=system] { width:438px }
+[data-view=system] .bar { padding-bottom:8px }
+.status-scroll { max-height:clamp(78px,var(--height) - 76px,566px) }
+.status-intro { display:flex; align-items:center; gap:10px; padding:0 5px 11px }
+.status-intro .notice-info { min-width:0; margin:0; font-size:12px; line-height:1.5 }
+.status-intro .chip { flex:none; font-size:13px; font-weight:500 }
+.status-scroll .option { padding-block:8px }
+.status-scroll .option small { margin-top:1px }
+.option[data-action=system] .option-symbol, [data-system=volume] .option-symbol,
+[data-kind=volume] .option-symbol { background:#2764a8 }
+[data-system=microphone] .option-symbol, [data-kind=microphone] .option-symbol { background:#975283 }
+[data-system=power] .option-symbol, [data-kind=power] .option-symbol { background:#177a5b }
+[data-system=battery] .option-symbol, [data-kind=battery] .option-symbol { background:#b85b30 }
+[data-system=network] .option-symbol, [data-kind=network] .option-symbol { background:#226e85 }
+[data-system=bluetooth] .option-symbol, [data-kind=bluetooth] .option-symbol { background:#3562b6 }
+[data-system=usb] .option-symbol, [data-kind=usb] .option-symbol { background:#5c6481 }
+[data-system=followQuiet] .option-symbol { background:#525e9c }
+.system-flash { min-height:58px; gap:12px }
+.system-flash .option-symbol { width:32px; height:32px; flex:none; border-radius:10px }
+.level { display:block; width:100%; height:6px; overflow:hidden; margin:7px 0 3px; border-radius:4px; background:#ffffff24 }
+.level i { display:block; height:100%; border-radius:inherit; background:var(--blue) }
+.level-value { font-size:18px; min-width:3.2em; text-align:right; font-weight:600 }
+[data-kind=power] .level i { background:var(--green) }
+[data-kind=battery] .level i { background:#ffa165 }
+[data-kind=battery] .level-value { color:#ffb583 }
+@container (max-width:310px) {
+  .status-intro { align-items:flex-start; flex-direction:column; gap:5px }
+}

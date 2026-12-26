@@ -101,6 +101,111 @@ async function run(browser,locale) {
   await page.evaluate(()=>window.disland.notifications({prefs:{enabled:false},status:'denied',inbox:{items:[],sources:{}}}));
   assert.doesNotMatch(await page.locator('body').textContent(),/throw 42|模拟私信/);
   assert.equal(await page.locator('#flash').isVisible(),false);
+  await click('.compact');
+  await click('[data-action=settings]');
+  await click('[data-action=system]');
+  await click('[data-system=all]');
+  assert.equal(await page.locator('[data-system][aria-checked=true]').count(),8);
+  assert.match(await page.locator('#hint-volume').innerText(),/64%/);
+  await click('[data-system=microphone]');
+  assert.equal(await page.locator('[data-system=microphone]').getAttribute('aria-checked'),'false');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.system),'microphone');
+  assert.equal(await page.evaluate(()=>{
+    const focused = document.activeElement;
+    window.disland.system(systemPrefs,{...readings,volume:{percent:41,muted:false}},[{kind:'volume'}]);
+    return focused===document.activeElement && document.querySelector('#hint-volume').textContent==='41%';
+  }),true);
+  await save('system');
+  await click('[data-action=back]');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'system');
+  assert.match(await page.locator('#system-status').innerText(),/6/);
+  await click('[data-action=compact]');
+
+  // Use Windows-shaped samples. All sensor data and toast text are fictional.
+  const sample = {volume:{percent:61,muted:false},microphone:true,network:'wifi',
+    power:{plugged:false,percent:18,charging:false},usb:3,bluetooth:1,quiet:false};
+  const options = {volume:true,microphone:true,power:true,battery:true,usb:true,
+    bluetooth:true,network:true,followQuiet:true};
+  const emit = (kinds,values={},prefs={}) => page.evaluate(([p,s,kinds])=>window.disland.system(p,s,
+    kinds.map(kind=>({kind,added:1,removed:0}))),[{...options,...prefs},{...sample,...values},kinds]);
+  const kind = () => page.locator('#flash button').getAttribute('data-kind');
+  const dismiss = () => page.evaluate(()=>window.disland.silence());
+  const visible = () => page.locator('#flash').isVisible();
+  await emit([]);
+  assert.equal(await visible(),false);
+  await emit(['volume']);
+  assert.equal(await kind(),'volume');
+  await emit(['volume'],{volume:{percent:82,muted:true}});
+  assert.match(await page.locator('#flash').innerText(),/82%/);
+  assert.equal(await page.locator('#flash button').count(),1);
+  await save('volume');
+  await page.locator('#flash').waitFor({state:'hidden',timeout:4000});
+  await emit(['microphone']);
+  assert.match(await page.locator('#flash').innerText(),en?/Microphone muted/:/麦克风已静音/);
+  await emit(['battery']);
+  assert.equal(await kind(),'battery');
+  await save('battery');
+  await emit(['power'],{power:{plugged:true,charging:true,percent:19}});
+  assert.equal(await kind(),'power');
+  await click('#flash button');
+  assert.equal(await page.locator('#island').getAttribute('data-view'),'system');
+  await emit(['usb']);
+  assert.equal(await visible(),false);
+  await click('[data-action=compact]');
+  for (const k of ['network','bluetooth','usb']) {
+    await emit([k]);
+    assert.equal(await kind(),k);
+    assert.doesNotMatch(await page.locator('#flash').innerText(),/undefined|null/);
+    await dismiss();
+  }
+  await emit(['usb'],{quiet:true});
+  assert.equal(await visible(),false);
+  await emit(['volume'],{quiet:null});
+  assert.equal(await visible(),false);
+  await emit(['usb'],{quiet:true},{followQuiet:false});
+  assert.equal(await kind(),'usb');
+  await emit(['usb'],{},{usb:false});
+  assert.equal(await visible(),false);
+
+  // An urgent status preempts a message. Repeated adjustments keep one
+  // latest value, and reopening the panel discards the rest of the queue.
+  await demoAction('notify');
+  await page.waitForSelector('#flash [data-action=notifications]');
+  await emit(['volume']);
+  await emit(['usb','network','network','bluetooth']);
+  assert.equal(await kind(),'volume');
+  const order = await page.evaluate(()=>{
+    const queue = flashQueue.map(e=>e.kind || e.type);
+    clearTimeout(flashTimer);
+    removeFlash();
+    return queue;
+  });
+  assert.deepEqual(order,['network','bluetooth','usb','notice']);
+  assert.equal(await kind(),'network');
+  await emit(['battery']);
+  assert.equal(await kind(),'battery');
+  await click('.compact');
+  assert.equal(await page.evaluate(()=>flashQueue.length),0);
+  await click('[data-action=compact]');
+  await emit(['usb','bluetooth','volume']);
+  await page.evaluate(()=>{
+    flashQueue.forEach(e=>e.expires=0);
+    clearTimeout(flashTimer);
+    removeFlash();
+  });
+  assert.equal(await visible(),false);
+  await emit(['battery'],{power:null});
+  assert.equal(await visible(),false);
+  await emit(['battery']);
+  assert.equal(await kind(),'battery');
+  await emit([],{power:{plugged:true,charging:true,percent:18}},{power:false});
+  assert.equal(await visible(),false);
+  await demoAction('notify');
+  await page.waitForSelector('#flash [data-action=notifications]');
+  await emit(['volume']);
+  await emit([],{quiet:true});
+  assert.equal(await visible(),false);
+  assert.equal(await page.evaluate(()=>flashQueue.length),0);
   await page.close();
 
   let tested=0;
@@ -109,7 +214,7 @@ async function run(browser,locale) {
     const p = await open(browser,width,height,scale,locale);
     await p.evaluate(()=>window.postMessage({dislandControl:true,action:'notify'},'*'));
     await p.waitForSelector('.bell-count');
-    for (const view of ['compact','overview','notifications','notificationSettings','senders','settings','list']) {
+    for (const view of ['compact','overview','notifications','notificationSettings','senders','settings','system','list']) {
       const test = await p.evaluate(view=>{
         window.disland.rootView(view);
         const island = document.querySelector('#island');
@@ -124,7 +229,7 @@ async function run(browser,locale) {
     await p.close();
   }
   assert.deepEqual(errors,[]);
-  console.log(`${locale} notification flow, privacy, filters and ${tested} responsive layouts passed.`);
+  console.log(`${locale} notifications, system alerts, privacy, filters and ${tested} responsive layouts passed.`);
 }
 
 (async()=>{

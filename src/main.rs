@@ -10,6 +10,7 @@ mod model;
 mod notifications;
 mod settings;
 mod source;
+mod system;
 
 use std::{env, path::PathBuf, process::ExitCode};
 

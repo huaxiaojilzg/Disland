@@ -289,6 +289,14 @@ impl Center {
     }
 }
 
+pub(super) fn quiet_mode() -> Option<bool> {
+    use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
+    ToastNotificationManager::GetDefault()
+        .and_then(|manager| manager.NotificationMode())
+        .ok()
+        .map(|mode| mode != ToastNotificationMode::Unrestricted)
+}
+
 pub(super) fn shell_allows_alerts() -> bool {
     let mut state = 0;
     // SAFETY: SHQueryUserNotificationState writes a single enum to this pointer.
