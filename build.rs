@@ -5,7 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=Cargo.toml");
         winresource::WindowsResource::new()
             .set_icon("ui/disland.ico")
-            .set("FileDescription", "Disland · Codex 任务")
+            .set("FileDescription", "Disland · Codex")
             .set("ProductName", "Disland")
             .set("OriginalFilename", "disland.exe")
             .compile()

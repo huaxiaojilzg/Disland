@@ -31,7 +31,7 @@ document.body.insertAdjacentHTML('beforeend', `
       </g>
     </defs>
   </svg>
-  <button id="tether" hidden aria-controls="island" aria-label="拉动小猫展开">
+  <button id="tether" hidden aria-controls="island">
     <span class="cord" aria-hidden="true"></span>
     <svg class="kitten" aria-hidden="true" viewBox="0 0 44 44">
       <use href="#cat-shape" fill="#11111b" stroke="#cbc8ed" stroke-width="1.8"/>
@@ -91,8 +91,8 @@ function setHandle() {
   const compact = current().view === 'compact';
   tether.hidden = !canShowTether();
   tether.setAttribute('aria-expanded',String(!compact));
-  tether.setAttribute('aria-label',compact ? '拉动小猫展开' : '拉动小猫收起');
-  tether.title = compact ? '下拉或点按小猫展开' : '上推或点按小猫收起';
+  tether.setAttribute('aria-label',compact ? copy.pull : copy.push);
+  tether.title = compact ? copy.pullHint : copy.pushHint;
   const available = Math.max(1, areaHeight - (tether.hidden ? 0 : REST));
   root.style.setProperty('--height',available+'px');
   root.classList.toggle('short',available < 320);
@@ -105,6 +105,10 @@ function endGreeting() {
   greetingCount = 0;
 }
 
+function updateGreeting() {
+  greeting.querySelector('.greet-copy').textContent = copy.greet(greetingCount);
+}
+
 function greet(count) {
   if (!count || board.muteGreeting || drag ||
       document.hidden || current().view !== 'compact' || areaHeight < 180) return;
@@ -112,8 +116,7 @@ function greet(count) {
   const now = performance.now();
   if (greeting.hidden && now - lastGreeting < 6000) return;
   greetingCount += count;
-  greeting.querySelector('.greet-copy').textContent = greetingCount === 1
-    ? '做好啦，喵！' : greetingCount + ' 项完成啦！';
+  updateGreeting();
   if (!greeting.hidden) return;
   lastGreeting = now;
   greeting.hidden = false;

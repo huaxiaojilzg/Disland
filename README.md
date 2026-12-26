@@ -1,90 +1,110 @@
 # Disland
 
-Disland 是一个用 Rust 编写的 Windows 桌面灵动岛。它紧贴屏幕工作区顶边，显示本机 Codex 任务的标题、状态和计时。点击常驻条任意位置或下拉小猫展开速览，再点标题回到会话。正常刷新不会抢走焦点。
+**简体中文** · [English](./README.en.md)　｜　[下载 Windows x64 版](https://github.com/huaxiaojilzg/Disland/releases/latest) · [更新记录](./CHANGELOG.md)
 
-![黑猫值班，收起时显示一条未读和两条进行中任务](./docs/design/cat-island/compact.png)
+Disland 把本机 Codex 任务放在 Windows 屏幕顶边。蓝点表示正在运行，绿点表示有未读结果。点一下常驻条展开速览，点任务标题回到会话，点状态查看本轮用时。后台刷新和完成问候都不会抢走输入焦点。
 
-![拉动小猫展开三列任务速览](./docs/design/cat-island/overview.png)
+![任务速览中，一项任务已完成，另两项正在更新文件和执行命令](./docs/design/cat-island/overview.png)
 
-上图来自复用客户端界面的[离线交互方案](./docs/design/cat-island/index.html)。在本地用浏览器打开，可试用拉绳、续跑、已读和完成问候。也可以查看[更多列表](./docs/design/cat-island/more.png)、[任务详情](./docs/design/cat-island/detail.png)、[灵动岛设置](./docs/design/cat-island/settings.png)和[完成问候](./docs/design/cat-island/greeting.png)。示例均使用模拟任务。
+[收起的常驻条](./docs/design/cat-island/compact.png) · [全部任务](./docs/design/cat-island/more.png) · [任务详情](./docs/design/cat-island/detail.png) · [完成问候](./docs/design/cat-island/greeting.png) · [蓝点动效](./docs/design/cat-island/status-breathing.gif)
 
-## 快速开始
+上图和各视图截图使用[离线演示](./docs/design/cat-island/index.html)中的模拟任务。下载源码后用浏览器打开该页面，即可试用拉绳、同一会话再次运行、阅读标记和语言切换。
 
-### 安装 Windows x64 版
+> **版本提示**　本文介绍当前源码。v0.2.7 的客户端还没有语言选项。要在双语版本发布前试用，请按下方[源码构建](#从源码构建)步骤运行。
 
-1. 前往 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest)，在 **Assets** 中下载文件名以 `-windows-x64-setup.exe` 结尾的安装程序。首次发布的 v0.2.6 未做代码签名，Windows 可能提示发布者未知。可用下方命令核对下载文件与同版 `SHA256SUMS.txt` 中的 SHA-256。
-2. 如果正在使用旧版，请先从系统托盘退出 Disland。双击安装程序，按向导完成安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Disland`，会创建开始菜单入口，可选桌面快捷方式。安装程序不申请管理员权限，已静态链接 Visual C++ 运行库。缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)时，按提示从微软安装常青版运行时，再重新运行安装程序。
-3. 从开始菜单启动 Disland，用同一个 Windows 用户打开 Codex。无需输入 API 密钥或安装 Node.js。点击屏幕顶部的黑色常驻条展开任务。
+## 安装与启动
 
-在下载目录中用 PowerShell 校验 v0.2.6 安装包，结果应与同版校验文件中的值一致。
+1. 在 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest) 的 **Assets** 下载以 `-windows-x64-setup.exe` 结尾的安装程序和同版 `SHA256SUMS.txt`。v0.2.7 未做代码签名，Windows 可能提示发布者未知。可在下载目录用 PowerShell 计算 SHA-256，与校验文件中的值比对。
+2. 如果已有 Disland 在运行，先从托盘退出。双击安装程序，按向导完成安装。默认安装到 `%LOCALAPPDATA%\Programs\Disland`，创建开始菜单入口，桌面快捷方式可选。无需管理员权限。若缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)，请先安装常青版运行时再重试。
+3. 从开始菜单启动 Disland，用同一 Windows 账户打开 Codex。无需 API 密钥或 Node.js。首次连接前已结束的任务默认已读，在「更多 → 全部」中可以查看。
+
+以 v0.2.7 安装包为例，其他版本请替换文件名中的版本号。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Disland-0.2.6-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
 ```
 
-**升级与卸载**　退出 Disland 后运行新版安装程序即可升级。需要卸载时，在 Windows「设置 → 应用」中找到 Disland 并选择「卸载」。升级和卸载都会保留本地阅读记录、偏好和 WebView2 数据，不修改 Codex 会话。若需回退，请先卸载新版再运行旧版。原有免安装版可继续使用，切换时先退出旧进程。
+**升级与卸载**　退出后运行新安装包即可升级。要卸载，请打开 Windows「设置 → 应用」，找到 Disland 并选择「卸载」。升级和卸载均保留本地偏好、阅读记录和 WebView2 数据。回退时先卸载新版，再安装旧版。使用免安装版时也请先退出旧进程。
 
-### 常用操作
+## 语言和小猫设置
 
-| 位置 | 用法 |
+展开常驻条，点右上角齿轮进入 **灵动岛设置**。也可以右键托盘图标或岛内空白处，直接选择 **语言 → 简体中文 / English**。如果当前是英文界面，入口为 **Island settings → Language**。
+
+![灵动岛设置中可以选择跟随系统、简体中文或 English，并独立开关拉绳和完成问候](./docs/design/cat-island/settings.png)
+
+| 设置 | 默认值 | 使用方式 |
+| --- | --- | --- |
+| 界面语言 | 跟随系统 | Windows 显示语言为中文时使用简体中文，其余使用英文。可随时改为固定语言。界面、时间、提示和托盘菜单立即更新，保留原始会话标题、筛选和阅读标记 |
+| 显示拉绳小猫 | 开启 | 点按小猫切换收展。下拉至少 32 个逻辑像素展开，上推同样距离收起。短拉后松手回弹，Esc 取消。关闭后仍可点常驻条 |
+| 完成时小猫问候 | 开启 | 收起时观察到任务成功完成，小猫会静音挥爪约两秒。连续完成合并提示。全屏、启动回放、断线恢复、失败和中断时跳过 |
+| 显示器 | 主屏 | 多屏时从右键菜单选择，限本次运行。窗口贴合工作区顶边，避开顶部任务栏及当前屏幕的全屏应用 |
+
+语言和两个小猫开关自动保存，重启继续生效。安装向导中的语言只用于安装过程。界面使用「黑猫值班」主题，收起时为纯黑，展开时为石墨灰。Windows 开启减少动态效果后，蓝点和问候会静态显示。
+
+## 日常操作
+
+| 操作 | 结果 |
 | --- | --- |
-| 收起的常驻条 | 呼吸蓝点表示进行中，常亮绿点表示未读。点任意位置或按 Enter、空格展开速览。整条只有一个按钮，展开时保留未读 |
-| 拉绳小猫 | 点按切换收展，向下拉至少 32 个逻辑像素展开，向上推至少 32 个逻辑像素收起。短拉后松手会回弹，按 Esc 可取消拖动。也可以用 Tab 选中后按 Enter 或空格 |
-| 任务速览 | 展开后点标题打开会话，点状态或摘要看详情，右上角「更多」进入列表。最多三列。最新未读优先，接下来是进行中任务，有空位再补其余未读。同一会话最多占一列 |
-| 更多 | 用分段控件切换全部、未读或进行中，已读结果留在全部。返回时保留筛选和滚动位置 |
-| 灵动岛设置 | 在速览或「更多」点右上角的齿轮，也可从右键菜单打开。点整行或用键盘切换拉绳和完成问候。开关与托盘同步，按 Esc 回到上一页 |
-| 任务详情 | 点摘要、状态或时间进入详情。打开已结束的任务会自动标为已读。正在查看的任务刚完成时，点「已完成」确认查看。点「标为未读」后，只有手动「标为已读」才会清掉提醒 |
-| 收起 | 右上角箭头或切换到其他窗口直接收起，Esc 逐级返回 |
-| 系统托盘 | 单击图标切换收展，右键图标或岛内空白处可分别开关拉绳和问候，选择显示器、刷新或退出。F5 也可刷新 |
+| 点常驻条任意位置，或选中后按 Enter、空格 | 展开速览，保留未读。最多三列，依次展示最新未读、进行中和其余未读，同一会话只占一列 |
+| 点任务标题或「在 Codex 打开」 | 请求打开对应会话。已结束的结果会标为已读，即使跳转失败也一样。手动保留的未读例外 |
+| 点状态、计时或摘要 | 打开详情。查看已结束的结果会自动标为已读。在详情停留时任务刚好完成，可点「已完成」确认查看 |
+| 在详情点「标为未读」 | 提醒会一直保留，直到手动标为已读。原会话开始新一轮后，旧提醒显示在「更多」里，带「历史」前缀 |
+| 选择「更多」 | 按全部、未读或进行中筛选。已读结果留在全部。从详情或设置返回时保留筛选和滚动位置 |
+| 按 Esc、点向上箭头或切换窗口 | Esc 逐级返回，箭头和切换窗口直接收起。按 F5 可立即刷新 |
+| 使用系统托盘 | 单击图标切换收展，右键打开菜单或退出。再次启动同一数据目录下的程序会展开现有窗口 |
 
-启动时默认收起，位于主屏工作区顶部正中。若系统任务栏在顶部，窗口紧贴它的下沿。全屏应用覆盖当前显示器时自动避让。再次启动同一数据目录下的客户端会展开已有窗口。显示器选择在本次运行期间有效，拉绳与问候开关、阅读状态会保存。没有设置开机启动、全局快捷键或系统服务。
+**会话跳转**　Disland 根据本地任务生成[会话链接](https://learn.chatgpt.com/docs/app/commands)，通过 Windows 打开 Codex。如果未确认跳转，会核对官方客户端和前台窗口，再尝试通过 UI 自动化选择可唯一确认的侧栏项。链接定位到会话，无法指定历史消息。遇到重名、项目折叠或协议不可用时，先确认已安装 Codex 桌面端，展开对应项目后在详情重试。
 
-**黑猫值班**　只提供这一款主题。只有收起条使用纯黑底（`#000000`）。展开速览、列表、详情、设置和短暂问候使用石墨灰底（`#1C1C1E`），内容集中在稍亮的分组（`#2C2C2E`）中。所有视图保留平直顶边和连续曲率下圆角。蓝绿猫眼与爪印呼应托盘图标。升级时自动忽略旧主题名，保留阅读记录和两个开关。默认显示拉绳小猫，收起时观察到任务成功完成会静音跑来挥爪约两秒，多条完成提示合并。全屏、启动回放、断线恢复、执行失败和中断不会触发问候。系统开启减少动态效果时使用静态提示。「显示拉绳小猫」和「完成时小猫问候」可分别关闭。
+## 数据来源与隐私
 
-**任务状态**　常驻条、速览、更多和详情里的[蓝点同步呼吸](./docs/design/cat-island/status-breathing.gif)，每 2.4 秒一轮。详情显示已用时间，呼吸速度与进度无关。没有进行中的任务、数据源离线或系统开启减少动态效果时，蓝点保持静止。未读绿点和已读对勾始终静止。
+Disland 每两秒检查一次本机普通会话，仅从 `session_index.jsonl` 取名称，从 `sessions` 下的 `rollout-*.jsonl` 取任务事件。归档和已识别的子代理会话会被排除。不会读取凭据、回写 Codex 或启动额外的 Codex 服务。未设置开机启动、系统服务或全局快捷键。
 
-**打开会话**　展开后点速览、列表或详情中的任务标题，也可以点详情里的「在 Codex 打开」。程序从当前任务生成[官方本地会话链接](https://learn.chatgpt.com/docs/app/commands)，经 Windows 唤起桌面客户端。如果客户端停在原页面，Disland 会核对官方应用身份和前台窗口，尝试通过 UI 自动化选择能唯一确认的侧栏项。若项目折叠、标题重名或协议不可用，可能无法确认跳转。展开对应项目后可在本地详情重试。链接定位到会话，不指定历史消息。点击已结束的任务即视为已查看，即使跳转未成功也一样。手动保留的未读例外。
+| 位置 | 默认路径 | 自定义方式 |
+| --- | --- | --- |
+| Codex 数据 | `%USERPROFILE%\.codex` | 将 `CODEX_HOME` 指向含有 `sessions` 的绝对目录 |
+| Disland 数据 | `%LOCALAPPDATA%\Disland` | 将 `DISLAND_DATA_DIR` 指向独立、可写的绝对目录，与 Codex 数据分开 |
 
-## 任务从哪里来
+- `state.json` 保存`language` 语言偏好（`system`、`zh-CN` 或 `en`）、小猫开关、首次连接时间和阅读标记。同级 `WebView2` 保存界面运行数据。旧配置缺少语言字段时默认跟随系统。Disland 的阅读状态与 Codex 独立。
+- 任务只显示标题、状态、用时或最近活动类别。无标题时显示「未命名任务」。界面不显示指令、模型回复或工具输出。**会话标题在桌面上可见**，分享屏幕前可从托盘退出。
+- 新一轮开始后计时重置，只有明确的完成、失败或中断事件才会结束。若 Codex 异常退出且没有写入终态，任务可能持续显示进行中。蓝点每 2.4 秒呼吸一次，频率与进度无关，离线时静止。
 
-- 默认每 2 秒检查一次 `%USERPROFILE%\.codex`。设置 `CODEX_HOME` 可指定其他绝对路径，指向包含 `sessions` 的目录。只读 `session_index.jsonl` 和 `sessions` 下的 `rollout-*.jsonl`。不读凭据，不回写 Codex，不启动额外的 Codex 服务。
-- 名称取自会话索引，缺失时显示「未命名任务」。正在执行时显示最近的事件类型，结束后显示结果状态和日志提供的用时。界面不显示指令、模型回复或工具输出。标题会显示在桌面上，分享屏幕时可从托盘退出。
-- 首次连接前已结束的结果默认为已读。每个会话只展示最新一轮。再次发消息并收到新轮次开始事件后恢复「进行中」，计时重新开始。手动保留的旧轮次单独显示在「更多」中，带「历史」前缀，直到手动标为已读。只有明确的完成、失败或中断事件才结束计时。如果 Codex 异常退出且没有写入终态，可能继续显示进行中，直到该会话出现新一轮执行。
-- 列表只覆盖本地可见的普通会话，排除归档和已识别的子代理。未读仅属于 Disland，与 Codex 内的阅读状态独立。日志格式可能随 Codex 版本变化。Wi-Fi 和音乐仍在[多场景概念稿](./docs/design/island-concepts/README.md)中。
-- 默认把两个小猫开关、首次连接时间和阅读标记保存在 `%LOCALAPPDATA%\Disland\state.json`，同级 `WebView2` 用作界面运行时目录。可以用 `DISLAND_DATA_DIR` 指定独立的可写绝对路径。请将它与 Codex 目录分开。
+### 常见问题
 
-**读取问题**　如果出现「状态暂不可用」或「部分任务读取失败」，可打开速览查看上次同步时间。确认 Codex 已写入本地会话，检查运行用户、目录和文件权限，点击「重试」。数据恢复后自动更新。若提示「本地状态未保存」，检查数据目录权限和剩余空间。配置损坏时原文件会保留，退出后先备份再处理。
+| 现象 | 处理办法 |
+| --- | --- |
+| 没有看到任务 | 确认 Codex 已写入本地会话，检查运行账户和 `CODEX_HOME`。只有已读结果时请打开「更多」 |
+| 状态暂不可用或部分任务读取失败 | 查看速览中的上次同步时间，检查目录及读取权限，点「重试」。数据恢复后自动更新。本地日志格式可能随 Codex 版本变化 |
+| 本地状态未保存 | 检查数据目录权限和剩余空间。更改在本次运行中仍然有效。若配置损坏，程序会保留原文件，请退出并备份后再处理 |
+| 找不到语言选项 | 先核对正在运行的版本，退出旧进程再启动支持双语的构建。切换安装向导的语言不会修改客户端偏好 |
 
 ## 从源码构建
 
-在 Windows x64 上准备 Rust 1.92 或更高版本的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。以下普通构建使用动态链接的 Visual C++ x64 运行库和 WebView2。在仓库根目录用 PowerShell 运行以下命令。
+Windows x64 需要 Rust 1.92 或更高版本的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。普通构建依赖 Visual C++ x64 运行库及 WebView2，安装版静态链接 Visual C++ 运行库。在仓库根目录用 PowerShell 运行以下命令。
 
 ```powershell
 cargo build --release --locked
 .\target\release\disland.exe
 ```
 
-界面随程序编译。可以把 `target\release\disland.exe` 复制到其他目录独立运行。只检查数据源时运行下面的命令，输出仅含连接状态和计数等诊断信息，不展示标题、路径或会话标识。
+界面和两种语言的文案随程序编译，可单独复制 `target\release\disland.exe`。以下只读诊断仅输出连接状态和统计量，不展示标题、路径或会话标识，也不创建阅读基线。退出码 `0` 表示正常，`1` 表示目录、扫描或配置异常。
 
 ```powershell
 .\target\release\disland.exe --check | Out-String
 $LASTEXITCODE
 ```
 
-退出码 `0` 表示扫描和配置读取正常。`1` 表示目录不可读、扫描不完整或本地配置有误。只读检查不会创建阅读基线。初次使用、无未读且没有进行中的任务时，胶囊只显示空状态，历史可从「更多」查看。
+### Windows 安装包
 
-## 构建 Windows 安装包
-
-另需 PowerShell 7.4+ 和 [Inno Setup 7](https://jrsoftware.org/isdl.php)（验证版本为 7.1.1，包含简体中文语言文件）。在仓库根目录执行下面的命令。如果编译器未安装在默认目录，可在命令末尾加 `-Iscc '完整路径\ISCC.exe'`。
+另需 PowerShell 7.4+ 和 [Inno Setup 7](https://jrsoftware.org/isdl.php)（已验证 7.1.1，包含简体中文语言文件）。若编译器未安装在默认目录，打包命令可追加 `-Iscc '完整路径\ISCC.exe'`。
 
 ```powershell
 pwsh -NoProfile -File .\scripts\build-installer.ps1
 pwsh -NoProfile -File .\scripts\test-installer.ps1
 ```
 
-[打包脚本](./scripts/build-installer.ps1)从锁定的依赖构建静态链接 VC 运行库的 x64 程序，从程序版本资源读取版本号，再调用 [Inno Setup 脚本](./scripts/disland.iss)。产物为 `target\installer\<版本>\Disland-<版本>-windows-x64-setup.exe` 和同目录的 `SHA256SUMS.txt`。正式发布在确认的 `release` 提交上重新构建并测试，将这两个文件上传到同版 GitHub Release。
+[打包脚本](./scripts/build-installer.ps1)从程序资源读取版本，调用 [Inno Setup 脚本](./scripts/disland.iss)，输出 `target\installer\<版本>\Disland-<版本>-windows-x64-setup.exe` 和同目录的 `SHA256SUMS.txt`。
 
-[安装测试](./scripts/test-installer.ps1)会临时写入当前用户的开始菜单和 Windows 卸载列表，需在未安装 Disland 的测试账户中运行。检测到现有安装或同名快捷方式时会停止。脚本在 `target` 下隔离程序和模拟数据，检查校验值、安装、重复安装、快捷方式、诊断、卸载和配置保留。手动验证升级时，先安装前一版本，退出客户端后运行新包，核对版本和阅读状态，再从系统设置卸载。
+[安装测试](./scripts/test-installer.ps1)需使用未安装 Disland 的测试账户，会临时写入当前用户的开始菜单和 Windows 卸载列表。检测到现有安装或同名快捷方式时会停止。它会验证校验值、中文安装、英文重复安装、快捷方式、只读诊断、卸载和配置保留。手动验证升级时，先安装前一版本，再退出并运行新安装包，确认版本和阅读状态。
 
 ## 验证
 
@@ -96,17 +116,23 @@ cargo build --release --locked
 pwsh -NoProfile -File .\scripts\test-windows.ps1 -Capture
 ```
 
-最后一条命令需要 PowerShell 7.4+ 和有交互桌面的 Windows，主屏可用区域至少 800 × 540 逻辑像素。脚本在 `target` 下创建隔离的模拟会话，通过窗口消息和 Windows UI 自动化操作发布版，覆盖单实例、快速拖动、鼠标穿透、筛选、同会话续跑、完成问候、无效链接、已读持久化及退出。运行时请勿切换前台窗口或操作测试岛。可去掉 `-Capture` 跳过截图，截图默认写入 `target\windows-smoke`。真实跳转另用有权查看的会话检查，测试脚本不会打开真实对话。
+[窗口回归](./scripts/test-windows.ps1)需要 PowerShell 7.4+、交互桌面和至少 800 × 540 逻辑像素的主屏工作区。脚本使用独立模拟会话，测试收展、焦点、鼠标穿透、语言、筛选、续跑、问候、无效链接、已读持久化及退出。运行时请勿切换前台窗口。去掉 `-Capture` 可跳过截图，默认截图目录为 `target\windows-smoke`。
 
-手动复核时，在其他程序中持续打字并等待任务完成，确认焦点保持。从列表进入设置，分别开关两项，再返回核对筛选、滚动位置和未读数。用浅色桌面背景反复快速下拉、上推、拖出猫身再拉回，确认猫脸与绳子完整，归位后可点穿下方空白。展开后切到其他窗口，再进入和退出全屏。双屏环境通过右键菜单切换到不同缩放的显示器，确认顶部居中、下圆角外可点击。休眠后恢复，确认任务刷新，托盘退出后原位置可正常点击。
+手动检查时，切换中英文后核对托盘勾选、时间和错误提示，重启确认选择保留。在其他应用输入时等待任务完成，确认焦点不变。进入和退出全屏，在不同缩放的显示器间切换，检查顶部居中、挂绳位置和圆角外点穿。休眠恢复后确认任务继续更新，退出后确认原位置可点击。真实跳转仅用有权查看的会话测试。
+
+### 界面测试与 README 配图
+
+可选的[界面测试](./scripts/test-bilingual-ui.cjs)使用 Node.js、已安装的 Microsoft Edge 和 Playwright Core。测试依赖仅装在 `target` 下。第二条命令检查两种语言、用时、筛选、焦点和窄屏布局。第三条命令会用模拟任务覆盖两套共 12 张 PNG，仅在需要更新配图时运行。
+
+```powershell
+npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
+node .\scripts\test-bilingual-ui.cjs
+node .\scripts\test-bilingual-ui.cjs --update-images
+```
 
 ## 参与开发
 
-先读 [协作规范](./AGENTS.md)，确认任务范围和负责文件。**所有改动统一记录在 [CHANGELOG.md](./CHANGELOG.md)**，包括文档、测试和配置。无需新建记录文件。
-
-日常开发和集成使用 `dev`。独立任务从 `dev` 开分支，完成后向 `dev` 提交 Pull Request（PR）。准备正式发布时，验证通过后从 `dev` 向 `release` 提交 PR，合入后从 `release` 构建正式版本。
-
-下面用 PowerShell 演示如何从新克隆的仓库开始一项文档任务。已有本地仓库时，先检查当前分支和未提交的改动。
+阅读[协作规范](./AGENTS.md)、[客户端架构](./docs/architecture.md)和 [PR 模板](./.github/pull_request_template.md)。日常开发从 `dev` 开分支，向 `dev` 提交 PR。所有提交的改动统一追加到 [CHANGELOG.md](./CHANGELOG.md) 的「未发布」下。发布时从 `dev` 向 `release` 提交 PR，合入后基于确认的 `release` 提交重新构建和测试。
 
 ```powershell
 git clone --branch dev https://github.com/huaxiaojilzg/Disland.git
@@ -115,19 +141,8 @@ git status --short --branch
 git switch -c docs/prototype-scope
 ```
 
-修改文档后，在 `CHANGELOG.md` 的「未发布」下找到当天日期，追加提交标题、改动说明和验证结果，与文档一起提交。示例提交信息为 `docs(readme): 补充原型验收场景`。
-
-## 仓库导航
-
-| 入口 | 用途 |
-| --- | --- |
-| [客户端架构](./docs/architecture.md) | 采集、任务状态、Win32 外壳和界面之间的分工及验收步骤 |
-| [黑猫值班 · 交互与开发方案](./docs/design/cat-island/index.html) | 在本地浏览器中打开，可试用拉绳、问候、续跑和未读。包含圆角及快拉对照、设计依据与后续任务 |
-| [Codex 任务原型](./docs/design/island-concepts/codex/README.md) | 原型图、离线交互预览和展示规则 |
-| [AGENTS.md](./AGENTS.md) | 分工、Git 提交、验证和合并规范 |
-| [CHANGELOG.md](./CHANGELOG.md) | 追加提交记录，查阅历史改动和发布版本 |
-| [PR 模板](./.github/pull_request_template.md) | 提交评审前逐项检查 |
+[黑猫交互方案](./docs/design/cat-island/index.html)提供可操作的桌面示例。[Codex 原型](./docs/design/island-concepts/codex/README.md)和[多场景概念稿](./docs/design/island-concepts/README.md)保留早期设计，音乐和 Wi-Fi 仅为概念展示。
 
 ## 许可证
 
-本项目采用 [MIT 许可证](./LICENSE)。
+[MIT](./LICENSE)

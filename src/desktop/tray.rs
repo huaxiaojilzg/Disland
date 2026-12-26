@@ -3,7 +3,7 @@ use super::{
     screen::{self, Screen},
     wide,
 };
-use crate::model::Board;
+use crate::{language::Language, model::Board};
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
@@ -20,6 +20,7 @@ pub(super) enum Choice {
     Refresh,
     Tether,
     Greeting,
+    SetLanguage(Language),
     Screen(Screen),
     Quit,
 }
@@ -41,7 +42,7 @@ impl Tray {
                 ..Default::default()
             },
         };
-        tray.tip("Disland · 黑猫值班");
+        tray.tip("Disland");
         tray.add();
         tray
     }
@@ -62,8 +63,9 @@ impl Tray {
 
     pub fn update(&mut self, board: &Board) {
         let (active, unread) = board.counts();
-        self.tip(&format!(
-            "Disland · 黑猫值班 · 未读 {unread} · 进行中 {active}"
+        self.tip(board.locale.text(
+            &format!("Disland · 黑猫值班 · 未读 {unread} · 进行中 {active}"),
+            &format!("Disland · Cat on duty · {unread} unread · {active} running"),
         ));
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &self.data);
@@ -88,45 +90,86 @@ pub(super) fn menu(window: HWND, board: &Board, display: Screen, compact: bool) 
         return None;
     }
     let mut actions = Vec::new();
-    let mut push = |label: &str, choice: Choice, checked: bool| {
+    let text = |zh, en| board.locale.text(zh, en);
+    let mut push = |target, label: &str, choice: Choice, checked: bool| {
         let flags = MF_STRING | if checked { MF_CHECKED } else { 0 };
         actions.push(choice);
         unsafe {
-            AppendMenuW(menu, flags, actions.len(), wide(label).as_ptr());
+            AppendMenuW(target, flags, actions.len(), wide(label).as_ptr());
         }
     };
     let separator = || unsafe {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     };
     push(
+        menu,
         if compact {
-            "展开速览"
+            text("展开速览", "Show overview")
         } else {
-            "收起灵动岛"
+            text("收起灵动岛", "Collapse island")
         },
         Toggle,
         false,
     );
-    push("更多任务", More, false);
-    push("立即刷新", Refresh, false);
+    push(menu, text("更多任务", "More tasks"), More, false);
+    push(menu, text("立即刷新", "Refresh now"), Refresh, false);
     separator();
-    push("灵动岛设置", Settings, false);
-    push("显示拉绳小猫", Tether, !board.hide_tether);
-    push("完成时小猫问候", Greeting, !board.mute_greeting);
+    push(menu, text("灵动岛设置", "Island settings"), Settings, false);
+    let languages = unsafe { CreatePopupMenu() };
+    if !languages.is_null() {
+        for (choice, label) in [
+            (Language::System, text("跟随系统", "System")),
+            (Language::Chinese, "简体中文"),
+            (Language::English, "English"),
+        ] {
+            push(
+                languages,
+                label,
+                SetLanguage(choice),
+                board.language == choice,
+            );
+        }
+        // DestroyMenu(menu) takes care of child menus once attached.
+        let label = wide(text("语言", "Language"));
+        unsafe {
+            if AppendMenuW(menu, MF_POPUP, languages as usize, label.as_ptr()) == 0 {
+                DestroyMenu(languages);
+            }
+        }
+    }
+    push(
+        menu,
+        text("显示拉绳小猫", "Show hanging cat"),
+        Tether,
+        !board.hide_tether,
+    );
+    push(
+        menu,
+        text("完成时小猫问候", "Greet on completion"),
+        Greeting,
+        !board.mute_greeting,
+    );
     let screens = screen::all();
     if screens.len() > 1 {
         separator();
         for (i, item) in screens.into_iter().enumerate() {
             let (width, height) = item.logical_size();
             push(
-                &format!("显示器 {} · {} × {}", i + 1, width, height),
+                menu,
+                &format!(
+                    "{} {} · {} × {}",
+                    text("显示器", "Display"),
+                    i + 1,
+                    width,
+                    height
+                ),
                 Screen(item),
                 item.handle == display.handle,
             );
         }
     }
     separator();
-    push("退出 Disland", Quit, false);
+    push(menu, text("退出 Disland", "Quit Disland"), Quit, false);
     let selected = unsafe {
         let mut point = POINT::default();
         GetCursorPos(&mut point);

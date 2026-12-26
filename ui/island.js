@@ -1,6 +1,7 @@
 'use strict';
 
-const statusName = {unread:'未读', running:'进行中', read:'已读'};
+let copy;
+const taskTitle = task => task.title || copy.untitled;
 const paths = {
   launch: 'M14 4h6v6m0-6L9 15m2-10H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-6',
   up: 'm5 15 7-7 7 7', arrow: 'm9 6 6 6-6 6',
@@ -17,13 +18,13 @@ function mark(kind) {
   return kind === 'read' ? icon('read') : '<i class="mark ' + kind + '" aria-hidden="true"></i>';
 }
 
-const back = `<button class="icon" data-action="back" aria-label="返回">${icon('back')}</button>`;
-const collapse = `<button class="icon" data-action="compact" aria-label="收起">${icon('up')}</button>`;
-const more = `<button class="more" data-action="more">更多${icon('arrow')}</button>`;
-const brand = `<span class="brand">${icon('paw')}<span>Codex<span class="suffix"> 任务</span></span></span>`;
-const settings = `<button class="icon" data-action="settings" aria-label="灵动岛设置" title="灵动岛设置">${icon('gear')}</button>`;
-const header = (title=brand, tools='') =>
-  `<div class="bar">${back}${title}<span class="stretch"></span>${tools}${collapse}</div>`;
+const collapse = () => `<button class="icon" data-action="compact" aria-label="${copy.collapse}">${icon('up')}</button>`;
+const more = () => `<button class="more" data-action="more">${copy.more}${icon('arrow')}</button>`;
+const brand = () => `<span class="brand">${icon('paw')}<span>Codex<span class="suffix"> ${copy.tasks}</span></span></span>`;
+const settings = () => `<button class="icon" data-action="settings" aria-label="${copy.settings}" title="${copy.settings}">${icon('gear')}</button>`;
+const header = (title=brand(), tools='') =>
+  `<div class="bar"><button class="icon" data-action="back" aria-label="${copy.back}">${icon('back')}</button>
+    ${title}<span class="stretch"></span>${tools}${collapse()}</div>`;
 
 const island = document.querySelector('#island');
 const content = document.createElement('div');
@@ -97,9 +98,6 @@ window.addEventListener('resize',prepareCorners);
 const escapeText = value => value.replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[ch]);
-const labels = {
-  running:'进行中', completed:'已完成', failed:'失败', interrupted:'已中断'
-};
 
 function formatTime(task) {
   const end = board.health === 'offline' ? board.lastSync || task.at : Date.now();
@@ -109,15 +107,21 @@ function formatTime(task) {
     const hours = Math.floor(seconds / 3600);
     return (hours ? hours + ':' : '') + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60);
   }
-  if (seconds < 60) return '刚刚';
-  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
-  if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前';
-  if (seconds < 604800) return Math.floor(seconds / 86400) + ' 天前';
-  const d = new Date(task.at);
-  return `${d.getMonth()+1} 月 ${d.getDate()} 日`;
+  if (seconds < 60) return copy.now;
+  if (seconds < 3600) return copy.minutes(Math.floor(seconds / 60));
+  if (seconds < 86400) return copy.hours(Math.floor(seconds / 3600));
+  if (seconds < 604800) return copy.days(Math.floor(seconds / 86400));
+  return copy.date(new Date(task.at));
 }
 
 function setBoard(next) {
+  if (next.locale !== board?.locale) {
+    copy = messages[next.locale];
+    root.lang = next.locale;
+    document.title = 'Disland · ' + copy.theme;
+    island.setAttribute('aria-label','Codex ' + copy.tasks);
+    if (!greeting.hidden) updateGreeting();
+  }
   board = next;
   byId = new Map(next.tasks.map(t => [t.id, t]));
   pending = null;
@@ -126,7 +130,7 @@ function setBoard(next) {
 const lookup = id => byId.get(id);
 const thread = id => id.split('/')[0];
 const count = kind => board.tasks.filter(t => t.kind === kind).length;
-const badge = kind => `<span class="inline">${mark(kind)}${statusName[kind]} ${count(kind)}</span>`;
+const badge = kind => `<span class="inline">${mark(kind)}${copy.status[kind]} ${count(kind)}</span>`;
 const time = t => `<time data-clock="${t.id}">${formatTime(t)}</time>`;
 
 function meta(t, detail = false) {
@@ -135,45 +139,45 @@ function meta(t, detail = false) {
   const color = done ? (warning ? 'warning' : 'unread') : t.kind;
   const symbol = done ? (warning ? '' : icon('done')) : mark(t.kind);
   return `<span class="meta">
-    <span class="inline ${color}">${symbol}${done ? labels[t.phase] : statusName[t.kind]}</span>${time(t)}
+    <span class="inline ${color}">${symbol}${done ? copy.phase[t.phase] : copy.status[t.kind]}</span>${time(t)}
   </span>`;
 }
 
 function taskButton(t, action, content) {
-  const title = escapeText(t.title);
-  const outcome = (t.previous ? '历史轮次，' : '') +
-    (['failed','interrupted'].includes(t.phase) ? labels[t.phase] + '，' : '');
-  const hint = action === 'open' ? '在 Codex 打开' : '查看详情';
+  const title = escapeText(taskTitle(t));
+  const hint = action === 'open' ? copy.open : copy.details;
+  const label = [hint,copy.status[t.kind],t.previous && copy.previous,
+    ['failed','interrupted'].includes(t.phase) && copy.phase[t.phase],title].filter(Boolean).join(copy.comma);
   return `<button data-${action}="${t.id}" title="${hint} · ${title}"
-    aria-label="${hint}，${statusName[t.kind]}，${outcome}${title}">${content}</button>`;
+    aria-label="${label}">${content}</button>`;
 }
 
 function issueText() {
-  if (board.health === 'offline') return '状态暂不可用';
-  if (board.health === 'partial') return '部分任务读取失败';
-  if (board.saveFailed) return '本地状态未保存';
+  if (board.health === 'offline') return copy.offline;
+  if (board.health === 'partial') return copy.partial;
+  if (board.saveFailed) return copy.saveFailed;
   return '';
 }
 
 function warningBar() {
   if (!issueText()) return '';
-  const last = board.lastSync ? ' · 上次同步 ' + new Date(board.lastSync).toLocaleTimeString('zh-CN') : '';
+  const last = board.lastSync ? ' · ' + copy.lastSync + ' ' + new Date(board.lastSync).toLocaleTimeString(board.locale) : '';
   return `<div class="issue" role="status"><span>${issueText()}${last}</span>
-    <button class="chip" data-action="refresh">重试</button></div>`;
+    <button class="chip" data-action="refresh">${copy.retry}</button></div>`;
 }
 
 function quickView(compact) {
   const shown = board.shortlist.slice(0, slots).map(lookup).filter(Boolean);
   const reminders = board.tasks.filter(t => t.previous && t.keptUnread).length;
-  const empty = reminders ? `还有 ${reminders} 条历史提醒`
-    : board.tasks.length ? '任务已全部查看' : '暂无任务';
+  const empty = reminders ? copy.reminders(reminders)
+    : board.tasks.length ? copy.caughtUp : copy.empty.all;
   if (compact) {
     // One target across the whole strip. Task actions exist only after expansion.
-    const summary = shown.map(t => statusName[t.kind]+'，'+t.title).join('。');
-    const label = ['展开任务速览',issueText(),summary || empty].filter(Boolean).join('，');
+    const summary = shown.map(t => copy.status[t.kind] + copy.comma + taskTitle(t)).join(copy.period);
+    const label = [copy.expand,issueText(),summary || empty].filter(Boolean).join(copy.comma);
     const status = issueText() && shown.length ? '<span class="warning">!</span>' : '';
     const previews = shown.map(t =>
-      `<span class="slot">${mark(t.kind)}<span class="clip">${escapeText(t.title)}</span></span>`);
+      `<span class="slot">${mark(t.kind)}<span class="clip">${escapeText(taskTitle(t))}</span></span>`);
     return `<button class="compact" data-action="overview" aria-label="${escapeText(label)}">
       <span class="brand">${icon('paw')}<span>Codex</span>${status}</span>
       ${shown.length ? `<span class="columns">${previews.join('')}</span>`
@@ -181,34 +185,33 @@ function quickView(compact) {
     </button>`;
   }
   const items = shown.map(t => {
-    const title = taskButton(t, 'open', `<span class="clip">${escapeText(t.title)}</span>`);
-    const detail = taskButton(t, 'task', `${meta(t)}<span class="clip muted">${escapeText(t.note)}</span>`);
+    const title = taskButton(t, 'open', `<span class="clip">${escapeText(taskTitle(t))}</span>`);
+    const detail = taskButton(t, 'task', `${meta(t)}<span class="clip muted">${taskSummary(t,copy)}</span>`);
     return `<div class="slot">${title}${detail}</div>`;
   }).join('');
   const content = shown.length
     ? `<div class="columns cards">${items}</div>`
     : `<div class="empty">${issueText() || empty}</div>`;
-  return `<div class="bar">${brand}
+  return `<div class="bar">${brand()}
     <div class="counts">${badge('unread')}${badge('running')}</div>
-    <span class="stretch"></span>${more}${settings}${collapse}
+    <span class="stretch"></span>${more()}${settings()}${collapse()}
   </div>${warningBar()}${!shown.length && issueText() ? '' : content}`;
 }
 
 function listView(filter) {
   const rows = board.tasks.filter(t => filter === 'all' || t.kind === filter);
   const tabs = ['all','unread','running'].map(kind => {
-    const label = kind === 'all' ? '全部 ' + board.tasks.length : badge(kind);
+    const label = kind === 'all' ? copy.all + ' ' + board.tasks.length : badge(kind);
     return `<button data-filter="${kind}" aria-pressed="${kind === filter}">${label}</button>`;
   });
   const entries = rows.map(t => {
-    const title = taskButton(t, 'open', `${mark(t.kind)}<span class="clip">${t.previous ? '历史 · ' : ''}${escapeText(t.title)}</span>`);
-    const detail = taskButton(t, 'task', `<span class="status ${t.kind}">${statusName[t.kind]}</span>
+    const title = taskButton(t, 'open', `${mark(t.kind)}<span class="clip">${t.previous ? copy.history + ' · ' : ''}${escapeText(taskTitle(t))}</span>`);
+    const detail = taskButton(t, 'task', `<span class="status ${t.kind}">${copy.status[t.kind]}</span>
       ${time(t)}${icon('arrow')}`);
     return `<div class="entry ${t.kind}-row">${title}${detail}</div>`;
   });
-  const empty = {all:'暂无任务', unread:'没有未读结果', running:'暂无进行中的任务'};
-  return `${header(brand,settings)}<div class="filters" role="group" aria-label="状态筛选">${tabs.join('')}</div>
-    ${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${empty[filter]}</div>`}</div>`;
+  return `${header(brand(),settings())}<div class="filters" role="group" aria-label="${copy.filter}">${tabs.join('')}</div>
+    ${warningBar()}<div class="entries">${entries.join('') || `<div class="empty">${copy.empty[filter]}</div>`}</div>`;
 }
 
 function settingsView() {
@@ -218,36 +221,37 @@ function settingsView() {
       <span>${label}<small id="${action}-hint">${hint}</small></span>
       <span class="switch" aria-hidden="true"></span>
     </button>`;
-  return `${header('<span class="brand">灵动岛设置</span>')}
-    <div class="option-label">黑猫值班</div>
-    <div class="options">
-      ${option('toggleTether','pull','显示拉绳小猫','下拉查看速览，上推收起')}
-      ${option('toggleGreeting','paw','完成时小猫问候','任务完成后，小猫会悄悄挥爪')}
+  return `${header(`<span class="brand">${copy.settings}</span>`)}
+    <div class="option-label" id="language-label">${copy.language}</div>
+    <div class="filters languages" role="group" aria-labelledby="language-label">
+      <button data-language="system">${copy.system}</button>
+      <button data-language="zh-CN" lang="zh-CN">简体中文</button>
+      <button data-language="en" lang="en">English</button>
     </div>
-    <div class="save-error" role="status" hidden>本地状态未保存</div>`;
+    <div class="option-label">${copy.theme}</div>
+    <div class="options">
+      ${option('toggleTether','pull',copy.tether,copy.tetherHint)}
+      ${option('toggleGreeting','paw',copy.greeting,copy.greetingHint)}
+    </div>
+    <div class="save-error" role="status" hidden>${copy.saveFailed}</div>`;
 }
 
 function detailView(t) {
-  if (!t) return `${header()}<div class="empty">此任务已不在本地列表中</div>`;
-  const reason = {
-    invalid:'会话编号不可用，已保留本地详情。',
-    unavailable:'未找到 Codex，请检查桌面客户端是否已安装。',
-    unconfirmed:'已请求打开会话，暂时无法确认跳转。请检查 Codex 侧栏，或展开对应项目后重试。',
-    failed:'未能唤起 Codex，请稍后重试。'
-  }[current().error];
+  if (!t) return `${header()}<div class="empty">${copy.missing}</div>`;
+  const reason = copy.error[current().error];
   const action = t.kind === 'running'
     ? ''
-    : `<button class="chip" data-action="toggle">${t.kind === 'read' ? '标为未读' : '标为已读'}</button>`;
+    : `<button class="chip" data-action="toggle">${t.kind === 'read' ? copy.unread : copy.read}</button>`;
   return `${header()}${warningBar()}<div class="detail">
-    <h2><button data-open="${t.id}" title="在 Codex 打开">${escapeText(t.title)}</button></h2>
+    <h2><button data-open="${t.id}" title="${copy.open}">${escapeText(taskTitle(t))}</button></h2>
     ${t.kind === 'unread' && !t.keptUnread
-      ? `<button class="read-result" data-action="viewed" aria-label="查看结果并标为已读">${meta(t,true)}</button>`
+      ? `<button class="read-result" data-action="viewed" aria-label="${copy.viewed}">${meta(t,true)}</button>`
       : meta(t,true)}
-    ${t.keptUnread ? `<div class="kept">${t.previous ? '历史轮次 · ' : ''}已手动保留未读</div>` : ''}
-    <p>${escapeText(t.note)}</p>
+    ${t.keptUnread ? `<div class="kept">${t.previous ? copy.previous + ' · ' : ''}${copy.kept}</div>` : ''}
+    <p>${taskSummary(t,copy)}</p>
     ${reason ? `<p class="link-error" role="alert">${reason}</p>` : ''}
     <div class="actions"><button class="chip launch" data-open="${t.id}">
-      ${icon('launch')}${reason ? '重试打开' : '在 Codex 打开'}</button>${action}</div>
+      ${icon('launch')}${reason ? copy.retryOpen : copy.open}</button>${action}</div>
     </div>`;
 }
 
@@ -296,7 +300,13 @@ function render(focusSelector, animate=false) {
     content.innerHTML = listView(screen.filter);
   } else if (screen.view === 'settings') {
     // Keep the switch nodes alive across snapshots for focus and knob motion.
-    if (!content.querySelector('.options')) content.innerHTML = settingsView();
+    if (!content.querySelector('.options') || screen.locale !== board.locale) {
+      content.innerHTML = settingsView();
+      screen.locale = board.locale;
+    }
+    for (const button of content.querySelectorAll('[data-language]')) {
+      button.setAttribute('aria-pressed',String(button.dataset.language === board.language));
+    }
     content.querySelector('[data-action=toggleTether]').setAttribute('aria-checked',String(!board.hideTether));
     content.querySelector('[data-action=toggleGreeting]').setAttribute('aria-checked',String(!board.muteGreeting));
     content.querySelector('.save-error').hidden = !board.saveFailed;
@@ -308,7 +318,7 @@ function render(focusSelector, animate=false) {
   const moreButton = island.querySelector('.more');
   if (moreButton && board.tasks.some(t => t.previous && t.keptUnread)) {
     moreButton.classList.add('reminders');
-    moreButton.title = '还有手动保留的历史提醒';
+    moreButton.title = copy.reminderHint;
   }
   const scroller = island.querySelector('.entries, .detail');
   if (scroller) scroller.scrollTop = screen.scroll || 0;
@@ -327,7 +337,7 @@ function rememberPosition() {
 
 function focusKey() {
   const data = document.activeElement?.dataset;
-  for (const key of ['task','open','filter','action']) {
+  for (const key of ['task','open','filter','action','language']) {
     if (data?.[key]) return `[data-${key}="${data[key]}"]`;
   }
 }
@@ -348,6 +358,7 @@ function receive(next, completions=0) {
     ? b.tasks.filter(t => current().filter === 'all' || t.kind === current().filter).map(t => t.id)
     : b.shortlist.slice(0,slots);
   if (board && hovering && next.health === board.health &&
+      next.locale === board.locale && next.language === board.language &&
       next.hideTether === board.hideTether && next.muteGreeting === board.muteGreeting &&
       !board.tasks.some(t => incoming.get(t.id)?.kind !== t.kind ||
         incoming.get(t.id)?.previous !== t.previous) && order(board).join() !== order(next).join()) {
@@ -425,7 +436,7 @@ island.addEventListener('click', event => {
     if (current().view === 'compact') rootView('overview', true);
     return;
   }
-  const {action,task,open,filter} = button.dataset;
+  const {action,task,open,filter,language} = button.dataset;
   const screen = current();
   rememberPosition();
   adoptPending();
@@ -448,6 +459,8 @@ island.addEventListener('click', event => {
   } else if (action === 'settings') {
     screens.push({view:'settings',focus:'[data-action=settings]'});
     render('[data-action=back]', true);
+  } else if (language) {
+    send({type:'setLanguage',language});
   } else if (action === 'toggleTether' || action === 'toggleGreeting') {
     send({type:action});
   } else if (action === 'more') {

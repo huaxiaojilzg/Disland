@@ -76,7 +76,7 @@ function New-TestSessions {
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     # Simulate upgrading from an older release. The obsolete palette must
     # not suppress the default cat or the completion greeting.
-    @{theme='obsidian'; baseline=$now-900000; marks=@{}} | ConvertTo-Json -Compress |
+    @{theme='obsidian'; language='zh-CN'; baseline=$now-900000; marks=@{}} | ConvertTo-Json -Compress |
         Set-Content -LiteralPath $state -Encoding utf8
     $titles = '修复登录超时', '更新接口文档', '优化搜索体验', '补齐单元测试', '整理主题配置', '调整窗口圆角'
     $age = 60, 480, 138, 342, 726, 1080
@@ -136,7 +136,9 @@ function Get-IslandButtons {
 function Wait-Preview([string]$Expected = '') {
     Wait-Island {
         Get-IslandButtons | Where-Object {
-            $_.Current.Name.StartsWith('展开任务速览，') -and $_.Current.Name.Contains($Expected)
+            # The previous view's controls can disappear during a WebView repaint.
+            $name = [string]$_.Current.Name
+            $name.StartsWith('展开任务速览，') -and $name.Contains($Expected)
         } | Select-Object -First 1
     } "compact overview $Expected"
 }
@@ -169,7 +171,9 @@ function Invoke-Button([string]$Label) {
 # The HWND is a fixed transparent canvas. Use the grip itself as the anchor
 # for hit tests and captures, including when the panel changes view.
 function Get-TestGrip {
-    $button = Get-IslandButtons | Where-Object { $_.Current.Name -like '拉动小猫*' } | Select-Object -First 1
+    $button = Get-IslandButtons | Where-Object {
+        $_.Current.Name -like '拉动小猫*' -or $_.Current.Name -in 'Pull the cat to expand','Push the cat to collapse'
+    } | Select-Object -First 1
     if (!$button) { throw 'Missing kitten' }
     $button.Current.BoundingRectangle
 }
@@ -336,6 +340,31 @@ try {
     Save-TestImage 'more'
     Invoke-Button '未读 2'
     $null = Wait-Island { (Get-OpenCount) -eq 2 } 'unread filter'
+    Invoke-Button '灵动岛设置'
+    Invoke-Button 'English'
+    $null = Wait-Button 'Back'
+    $null = Wait-Button 'System'
+    Save-TestImage 'settings-en'
+    Invoke-Button 'Back'
+    $null = Wait-Button 'Unread 2'
+    $null = Wait-Button 'View details, Unread, 修复登录超时'
+    $open = @(Get-IslandButtons | Where-Object { $_.Current.Name -like 'Open in Codex, *' })
+    Assert-Island ($open.Count -eq 2) 'Changing language cleared the filter'
+    Assert-Island ($window.Current.Name -eq 'Disland · Codex tasks') 'Window title did not change'
+    Stop-TestIsland
+    $app = Start-TestIsland
+    $window = Wait-Island { Get-TestWindow } 'restart in English'
+    $null = Wait-Island {
+        Get-IslandButtons | Where-Object { $_.Current.Name -like 'Expand task overview, Unread, 修复登录超时.*' }
+    } 'English preview with original session names'
+    Invoke-Button 'Pull the cat to expand'
+    $null = Wait-Button 'Open in Codex, Running, 优化搜索体验'
+    Invoke-Button 'Island settings'
+    Invoke-Button '简体中文'
+    $null = Wait-Button '跟随系统'
+    Invoke-Button '返回'
+    Invoke-Button '更多'
+    Invoke-Button '未读 2'
     Invoke-Button '查看详情，未读，修复登录超时'
     $null = Wait-Button '标为未读'
     Save-TestImage 'completed'
@@ -417,7 +446,7 @@ try {
     $null = Wait-Button '未读 1'
     $null = Wait-Button '全部 6'
     Stop-TestIsland
-    Write-Output 'PASS: shape, pull and tap, focus, singleton, filters, resume, greeting, automatic/manual read, invalid link, restart and exit'
+    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, filters, resume, greeting, automatic/manual read, invalid link, restart and exit'
 } finally {
     Stop-TestIsland
     # Remove only the per-run child of this checkout's build directory.
