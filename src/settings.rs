@@ -9,6 +9,8 @@ pub struct Settings {
     pub language: Language,
     pub hide_tether: bool,
     pub mute_greeting: bool,
+    #[serde(deserialize_with = "load_notifications")]
+    pub notifications: crate::notifications::Preferences,
     /// The first successful connection. Older completions start out read.
     pub baseline: Option<u64>,
     /// False is an explicit "keep unread" even for a post-install turn.
@@ -20,6 +22,23 @@ pub struct Settings {
 fn load_language<'de, D: Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
     Ok(Language::deserialize(value).unwrap_or_default())
+}
+
+// A broken app filter must never silently opt the user into a wider feed.
+fn load_notifications<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<crate::notifications::Preferences, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    let prefs = crate::notifications::Preferences::deserialize(value).unwrap_or_default();
+    if prefs
+        .blocked
+        .iter()
+        .chain(&prefs.allowed)
+        .any(|key| key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Ok(Default::default());
+    }
+    Ok(prefs)
 }
 
 impl Settings {
@@ -71,6 +90,32 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_notification_preferences_preserve_tasks_and_fail_closed() {
+        for value in [
+            serde_json::json!(null),
+            serde_json::json!({"enabled":true,"preview":"unknown"}),
+            serde_json::json!({"enabled":true,"blocked":["bad filter"]}),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({
+                "marks":{"demo":false}, "baseline":42, "language":"en", "notifications":value
+            }))
+            .unwrap();
+            assert_eq!(settings.notifications, Default::default());
+            assert!(settings.kept_unread("demo"));
+            assert_eq!(settings.baseline, Some(42));
+            assert_eq!(settings.language, Language::English);
+        }
+        let key = "b".repeat(64);
+        let mut settings = Settings::default();
+        settings.notifications.enabled = true;
+        settings.notifications.set_source(key.clone(), false);
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(settings, restored);
+        assert!(!restored.notifications.accepts(&key));
+    }
 
     #[test]
     fn preserves_unread_and_preferences_across_restarts_without_marking_a_new_turn() {

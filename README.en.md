@@ -10,7 +10,7 @@ Disland keeps your local Codex tasks at the top of your Windows desktop. A blue 
 
 The screenshots use sample tasks from the [offline demo](./docs/design/cat-island/demo.html?lang=en). After downloading the source, open `docs/design/cat-island/demo.html` in a browser and append `?lang=en` to the local URL for English sample titles. You can try the pull cord, switch languages and mark results as read without connecting to Codex.
 
-> **Version note**　This guide covers the current source. The v0.2.7 client predates the language selector. To try it before the next release, [build from source](#build-from-source).
+> **Version note**　This guide covers the 0.3.0 candidate. The public v0.2.7 build predates the language selector and Windows notifications. Try the [offline demo](./docs/design/cat-island/index.html?lang=en) while signed notification access awaits validation.
 
 ## Install and launch
 
@@ -55,6 +55,18 @@ Disland saves your language and both cat preferences across restarts. The instal
 
 **Opening conversations**　Disland builds a [local conversation link](https://learn.chatgpt.com/docs/app/commands) from the selected task. If it cannot confirm navigation, it checks the official Codex app and foreground window before using Windows UI Automation to select a uniquely identifiable sidebar entry. Links target conversations, without selecting a specific past message. If a title is ambiguous or a project is collapsed, check that Codex is installed, expand the project and retry from the details.
 
+## Windows notifications
+
+![Two sample messages in one alert](./docs/design/cat-island/en/alert.png)
+
+1. Click **Alerts** in the overview to open [Notifications](./docs/design/cat-island/en/inbox.png). Open [Notification settings](./docs/design/cat-island/en/preferences.png) there or under **Island settings**.
+2. Turn on **Connect to Windows notifications** and respond to Windows. Access is off by default. Windows grants access to all app notifications visible to the listener. Disland applies your app filters locally. Turn access off to stop the listener and clear the in-memory inbox. To revoke system permission, go to **Windows Settings → Privacy & security → Notifications**.
+3. The default view shows the app, time and count. **Show titles and messages** may reveal private text or verification codes. **Manage apps** lets you block individual apps or select the only apps to show. The list includes apps seen in the current session.
+4. New alerts stay for 2, 4, 6 or 8 seconds. Group messages from the same app or show each separately. Opening an item or marking everything read only changes Disland's count for this session. **Remove from Windows** requires a separate confirmation and affects that one notification.
+5. Opening the panel, full-screen apps and Do not disturb suppress banners. If quiet status is unknown, Disland updates silently by default. Startup and resume sync existing items without replaying them. Press F5 to refresh. If access is denied or revoked, reconnect manually.
+
+Disland uses [Windows Notification Listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) to sync current Windows app notifications. Custom popups and secure desktop prompts are outside its scope. Windows controls its own banners. Titles, messages, app icons and read status stay in memory. The sparse identity package requires Windows 10 version 2004 or later. If registration fails, Codex features still work, but notification access may be periodic or unavailable.
+
 ## Data and privacy
 
 Every two seconds, Disland checks local conversations. It reads titles from `session_index.jsonl` and task events from `rollout-*.jsonl` under `sessions`. It skips archives and recognized subagents. It doesn't read credentials, write to Codex or start another Codex service. There are no startup entries, global hotkeys or background services.
@@ -64,7 +76,7 @@ Every two seconds, Disland checks local conversations. It reads titles from `ses
 | Codex data | `%USERPROFILE%\.codex` | Set `CODEX_HOME` to the absolute directory containing `sessions` |
 | Disland data | `%LOCALAPPDATA%\Disland` | Set `DISLAND_DATA_DIR` to a separate writable absolute directory outside the Codex data directory |
 
-- `state.json` stores the `language` choice (`system`, `zh-CN` or `en`), cat preferences, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
+- `state.json` stores the `language` choice (`system`, `zh-CN` or `en`), cat preferences, alert settings, app identifier digests, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
 - The island shows titles, status, time and the latest activity category. Missing titles appear as **Untitled task**. It omits prompts, model replies and tool output. **Conversation titles are visible on your desktop.** You can quit Disland before sharing your screen.
 - A new turn restarts the timer. Only explicit completion, failure or interruption events end it. If Codex exits without recording a final event, the task may continue to appear active. The blue dot pulses every 2.4 seconds regardless of progress and stays still when offline.
 
@@ -102,7 +114,18 @@ pwsh -NoProfile -File .\scripts\build-installer.ps1
 pwsh -NoProfile -File .\scripts\test-installer.ps1
 ```
 
-The [build script](./scripts/build-installer.ps1) reads the executable version and invokes the [Inno Setup script](./scripts/disland.iss). Output goes to `target\installer\<version>\Disland-<version>-windows-x64-setup.exe` alongside `SHA256SUMS.txt`.
+The [build script](./scripts/build-installer.ps1) invokes [Inno Setup](./scripts/disland.iss). Each mode writes the versioned installer and `SHA256SUMS.txt` to its own directory. Use `Local` (the default, `target\installer`) or `IdentityTest` (`target\identity-test`) only for local tests. IdentityTest uses the Windows SDK to verify the embedded and external manifests and install the assets without adding a certificate or granting notification access.
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode IdentityTest
+pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode IdentityTest
+pwsh -NoProfile -File .\scripts\build-installer.ps1 -Mode Signed -SigningThumbprint $env:DISLAND_SIGNING_THUMBPRINT
+pwsh -NoProfile -File .\scripts\test-installer.ps1 -Mode Signed
+```
+
+For `Signed`, use a trusted code-signing certificate with its private key in the current user's personal certificate store. Keep keys outside the repository. Use `-Timestamp` to override the timestamp server. The [identity builder](./scripts/build-identity.ps1) generates a [sparse MSIX](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/guides/sparse). The per-user [registration script](./scripts/identity.ps1) runs in Windows PowerShell. `disland.exe --check-identity` exits with 0 when Disland has package identity and 1 otherwise, without opening the UI or requesting access. Only publish verified signed files from `target\signed\<version>` rebuilt from the approved `release` commit.
+
+Pass `-PreviousInstaller` and an earlier setup path with its matching checksum file to test an upgrade. On a signed build, verify identity, consent, refusal, cancellation, revocation, simulated arrivals, merging, removal, sleep and resume, tray exit, and package removal on uninstall in a clean test account.
 
 Run the [installer test](./scripts/test-installer.ps1) under a test account without Disland installed. It temporarily writes to the current user's Start menu and Windows uninstall list. It stops if it finds an existing installation or shortcut. It checks the hash, Chinese setup, English reinstallation, shortcuts, diagnostics, uninstallation and profile retention. Test upgrades separately by installing an earlier version, quitting, running the new installer and checking the version and read markers.
 
@@ -122,13 +145,15 @@ For a manual check, switch languages, inspect the checked tray item, times and e
 
 ### UI checks and README screenshots
 
-The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 12 README screenshots with fresh renders of the sample tasks.
+The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 18 README screenshots with fresh renders of the samples.
 
 ```powershell
 npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
 node .\scripts\test-bilingual-ui.cjs
 node .\scripts\test-bilingual-ui.cjs --update-images
 ```
+
+The [notification tests](./scripts/test-ui.cjs) use the same dependencies with fictional notifications. Run `node .\scripts\test-ui.cjs` to check both languages, privacy controls, filtering, deletion and resizing without reading the Windows inbox.
 
 ## Contributing
 

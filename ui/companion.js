@@ -110,7 +110,7 @@ function updateGreeting() {
 }
 
 function greet(count) {
-  if (!count || board.muteGreeting || drag ||
+  if (!count || board.muteGreeting || drag || !flash.hidden ||
       document.hidden || current().view !== 'compact' || areaHeight < 180) return;
   // Consecutive completions update the same badge, never queue a parade.
   const now = performance.now();
@@ -151,6 +151,8 @@ function cancelPull(rebound=false) {
   if (held && tether.hasPointerCapture(held.id)) tether.releasePointerCapture(held.id);
   cancelAnimationFrame(frame);
   tether.classList.remove('pulling','armed');
+  if (!flash.hidden && !flashTimer) silence();
+  if (deferredNotices) notifications(notices);
   if (!greeting.hidden && !greetingTimer) endGreeting();
   if (rebound === true && distance > 0 && !pending &&
       !matchMedia('(prefers-reduced-motion:reduce)').matches) {

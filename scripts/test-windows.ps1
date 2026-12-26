@@ -304,6 +304,19 @@ try {
     $null = Wait-Button '在 Codex 打开，未读，修复登录超时'
     $null = Wait-Button '更多'
     Assert-Island ((Get-OpenCount) -eq 3) 'Wrong overview shortlist'
+    Invoke-Button '通知中心'
+    Invoke-Button '设置通知'
+    # Only change a local preference. Never prompt for or read real notifications.
+    Invoke-Button '6 秒'
+    $null = Wait-Island {
+        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).notifications
+        $options.seconds -eq 6 -and !$options.enabled -and !$options.preview
+    } 'notification preference, disabled and private'
+    Save-TestImage 'notification-settings'
+    Invoke-Button '返回'
+    $null = Wait-Button '设置通知'
+    Invoke-Button '返回'
+    $null = Wait-Button '更多'
     Invoke-Button '灵动岛设置'
     $null = Wait-Button '返回'
     Save-TestImage 'settings'

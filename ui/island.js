@@ -3,6 +3,12 @@
 let copy;
 const taskTitle = task => task.title || copy.untitled;
 const paths = {
+  bell:'M18 9a6 6 0 1 0-12 0c0 6-3 7-3 8h18c0-1-3-2-3-8M10 20q2 2 4 0',
+  stack:'m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
+  eye:'M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  moon:'M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z',
+  apps:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  down:'m5 9 7 7 7-7', refresh:'M20 11a8 8 0 1 0-2 7M20 4v7h-7',
   launch: 'M14 4h6v6m0-6L9 15m2-10H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-6',
   up: 'm5 15 7-7 7 7', arrow: 'm9 6 6 6-6 6',
   back: 'M20 12H4m7-7-7 7 7 7', read: 'm4 13 5 5L20 6',
@@ -29,7 +35,7 @@ const header = (title=brand(), tools='') =>
 const island = document.querySelector('#island');
 const content = document.createElement('div');
 content.id = 'content';
-island.append(content,greeting);
+island.append(content,greeting,flash);
 const send = message => window.ipc.postMessage(JSON.stringify(message));
 const root = document.documentElement;
 const screens = [{view:'compact'}];
@@ -174,14 +180,15 @@ function quickView(compact) {
   if (compact) {
     // One target across the whole strip. Task actions exist only after expansion.
     const summary = shown.map(t => copy.status[t.kind] + copy.comma + taskTitle(t)).join(copy.period);
-    const label = [copy.expand,issueText(),summary || empty].filter(Boolean).join(copy.comma);
+    const n = notificationCount();
+    const label = [copy.expand,issueText(),summary || empty,n ? copy.notice.center+' '+n : ''].filter(Boolean).join(copy.comma);
     const status = issueText() && shown.length ? '<span class="warning">!</span>' : '';
     const previews = shown.map(t =>
       `<span class="slot">${mark(t.kind)}<span class="clip">${escapeText(taskTitle(t))}</span></span>`);
     return `<button class="compact" data-action="overview" aria-label="${escapeText(label)}">
       <span class="brand">${icon('paw')}<span>Codex</span>${status}</span>
       ${shown.length ? `<span class="columns">${previews.join('')}</span>`
-        : `<span class="empty">${issueText() || empty}</span>`}
+        : `<span class="empty clip">${issueText() || empty}</span>`}${noticeBadge()}
     </button>`;
   }
   const items = shown.map(t => {
@@ -194,7 +201,7 @@ function quickView(compact) {
     : `<div class="empty">${issueText() || empty}</div>`;
   return `<div class="bar">${brand()}
     <div class="counts">${badge('unread')}${badge('running')}</div>
-    <span class="stretch"></span>${more()}${settings()}${collapse()}
+    <span class="stretch"></span>${noticeButton()}${more()}${settings()}${collapse()}
   </div>${warningBar()}${!shown.length && issueText() ? '' : content}`;
 }
 
@@ -232,6 +239,12 @@ function settingsView() {
     <div class="options">
       ${option('toggleTether','pull',copy.tether,copy.tetherHint)}
       ${option('toggleGreeting','paw',copy.greeting,copy.greetingHint)}
+    </div>
+    <div class="option-label">${copy.notice.alerts}</div>
+    <div class="options">
+      <button class="option" data-action="notificationSettings" aria-label="${copy.notice.settings}">
+        <span class="option-symbol">${icon('bell')}</span>
+        <span>${copy.notice.windows}<small id="notice-status"></small></span>${icon('arrow')}</button>
     </div>
     <div class="save-error" role="status" hidden>${copy.saveFailed}</div>`;
 }
@@ -288,7 +301,8 @@ matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',syncBrea
 function render(focusSelector, animate=false) {
   if (!board) return;
   const screen = current();
-  if (screen.view !== 'compact' || board.muteGreeting) endGreeting();
+  if (screen.view !== 'compact') silence();
+  else if (board.muteGreeting) endGreeting();
   setHandle();
   island.classList.toggle('animate', animate);
   island.classList.toggle('has-running', board.health !== 'offline' && board.tasks.some(t => t.kind === 'running'));
@@ -296,7 +310,9 @@ function render(focusSelector, animate=false) {
   island.dataset.issue = Boolean(issueText());
   root.classList.toggle('nap', board.shortlist.length === 0 && !issueText());
   island.style.setProperty('--cols', Math.max(1, Math.min(board.shortlist.length, slots)));
-  if (screen.view === 'list') {
+  if (noticeViews.includes(screen.view)) {
+    content.innerHTML = renderNotices(screen);
+  } else if (screen.view === 'list') {
     content.innerHTML = listView(screen.filter);
   } else if (screen.view === 'settings') {
     // Keep the switch nodes alive across snapshots for focus and knob motion.
@@ -307,6 +323,7 @@ function render(focusSelector, animate=false) {
     for (const button of content.querySelectorAll('[data-language]')) {
       button.setAttribute('aria-pressed',String(button.dataset.language === board.language));
     }
+    content.querySelector('#notice-status').textContent = noticeStatus();
     content.querySelector('[data-action=toggleTether]').setAttribute('aria-checked',String(!board.hideTether));
     content.querySelector('[data-action=toggleGreeting]').setAttribute('aria-checked',String(!board.muteGreeting));
     content.querySelector('.save-error').hidden = !board.saveFailed;
@@ -320,7 +337,7 @@ function render(focusSelector, animate=false) {
     moreButton.classList.add('reminders');
     moreButton.title = copy.reminderHint;
   }
-  const scroller = island.querySelector('.entries, .detail');
+  const scroller = island.querySelector('.entries, .detail, .notice-scroll');
   if (scroller) scroller.scrollTop = screen.scroll || 0;
   if (focusSelector) {
     const target = island.querySelector(focusSelector) || island.querySelector('[aria-pressed=true],button');
@@ -331,14 +348,14 @@ function render(focusSelector, animate=false) {
 }
 
 function rememberPosition() {
-  const scroller = island.querySelector('.entries, .detail');
+  const scroller = island.querySelector('.entries, .detail, .notice-scroll');
   if (scroller) current().scroll = scroller.scrollTop;
 }
 
 function focusKey() {
   const data = document.activeElement?.dataset;
-  for (const key of ['task','open','filter','action','language']) {
-    if (data?.[key]) return `[data-${key}="${data[key]}"]`;
+  for (const key of ['task','open','filter','action','language','sender','mode','notice','notify','duration','group']) {
+    if (data?.[key]) return `[data-${key}="${CSS.escape(data[key])}"]`;
   }
 }
 
@@ -440,6 +457,7 @@ island.addEventListener('click', event => {
   const screen = current();
   rememberPosition();
   adoptPending();
+  if (notificationClick(button)) return;
   if (open) {
     if (opening) return;
     opening = {id:open, origin:screen};
@@ -514,5 +532,5 @@ setInterval(() => {
   }
 }, 1000);
 new ResizeObserver(() => { if (board) measure(); }).observe(island);
-window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull});
+window.disland = Object.freeze({receive, setArea, rootView, opened, cancelPull, notifications, silence});
 send({type:'ready',outline:kittenOutline()});

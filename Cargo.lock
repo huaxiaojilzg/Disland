@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "disland"
-version = "0.2.7"
+version = "0.3.0"
 dependencies = [
  "raw-window-handle",
  "serde",
@@ -226,6 +226,7 @@ dependencies = [
  "tempfile",
  "time",
  "windows",
+ "windows-future",
  "windows-sys 0.61.2",
  "winresource",
  "wry",
