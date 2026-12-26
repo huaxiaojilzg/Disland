@@ -5,6 +5,7 @@ use windows::core::Result as WinResult;
 const MINT: u32 = 0x75f2bf;
 const BLACK: u32 = 0x11141b;
 const WHITE: u32 = 0xf4f7ff;
+const SHADE: f32 = 0.45;
 
 fn shade(c: &Canvas, r: Rect) {
     let b = c.bounds;
@@ -15,10 +16,10 @@ fn shade(c: &Canvas, r: Rect) {
             Rect::new(b.left, i.top, i.left, i.bottom),
             Rect::new(i.right, i.top, b.right, i.bottom),
         ] {
-            c.fill(part, 0x030710, 0.58);
+            c.fill(part, 0, SHADE);
         }
     } else {
-        c.fill(b, 0x030710, 0.58);
+        c.fill(b, 0, SHADE);
     }
 }
 
@@ -145,6 +146,23 @@ pub(super) fn paint(editor: &Editor, display: Display, c: &Canvas) -> WinResult<
         if let Some(i) = editor.text.as_ref().and_then(|t| t.index) {
             scene.marks.remove(i);
         }
+        // Keep covered content protected in the dimmed area while reframing.
+        // Include all solid masks so a mosaic never samples a redacted pixel.
+        // The normal pass below still clips and samples exactly like export.
+        let masks = scene
+            .marks
+            .iter()
+            .filter(|m| matches!(m.shape, Shape::Redact | Shape::Mosaic));
+        if masks
+            .clone()
+            .any(|m| m.bounds().intersect(scene.rect) != Some(m.bounds()))
+        {
+            let background = Scene {
+                rect: model.bounds,
+                marks: masks.cloned().collect(),
+            };
+            c.scene(&background, &editor.tiles, model.view)?;
+        }
         c.scene(&scene, &editor.tiles, model.view)?;
         if !clean
             && editor.text.is_none()
@@ -173,8 +191,13 @@ pub(super) fn paint(editor: &Editor, display: Display, c: &Canvas) -> WinResult<
     if let Some(input) = &editor.text {
         c.rounded(input.bounds.expand(px(2.)), px(8.), MINT);
     }
-    if model.doc.is_some() && model.tool == Tool::Select && !model.dragging() {
-        for (p, _) in active.grips() {
+    if model.doc.is_some() && editor.text.is_none() && !model.dragging() && !editor.busy {
+        let handles = if model.tool == Tool::Select {
+            active
+        } else {
+            active.expand(px(3.))
+        };
+        for (p, _) in handles.grips() {
             c.circle(p, 4.5 * scale, BLACK);
             c.circle(p, 3.5 * scale, MINT);
         }
@@ -246,7 +269,7 @@ pub(super) fn paint(editor: &Editor, display: Display, c: &Canvas) -> WinResult<
             }
         }
     }
-    if c.bounds.contains(model.pointer) && !model.locked && model.doc.is_none() {
+    if c.bounds.contains(model.pointer) && model.doc.is_none() {
         lens(c, model.pointer, scale, &editor.tiles)?;
     }
     Ok(())

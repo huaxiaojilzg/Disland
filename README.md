@@ -63,10 +63,11 @@ Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
 这项功能随当前分支源码提供，公开版 v0.2.7 尚未包含。可直接运行[本地构建](#从源码构建)的 EXE，无需连接 Codex 或开启通知。离线演示只模拟设置。可查看[截图设置](./docs/design/cat-island/capture.png)、[标注示例](./docs/design/cat-island/capture-editor.png)和[贴图工具栏](./docs/design/cat-island/capture-pin.png)。
 
 1. 右键托盘图标或岛内空白处，打开「截图与贴图」，选「区域或窗口截图」或「截取当前屏幕」。速览有空间时也会显示截图按钮。当前屏幕按触发时的鼠标位置确定。
-2. 拖动框选，或单击高亮窗口。截取的是当时屏幕上可见的像素，遮挡物也会入图。可跨屏框选，用八个手柄调整范围。方向键微调 1 像素，配合 Shift 移动 10 像素。
+2. 拖动框选，或单击高亮窗口。可以跨屏框选。截取的是当时屏幕上可见的像素，遮挡物也会入图。编辑时选区外始终保留半透明遮罩。拖动边框或八个控制点可以调整范围。方向键微调 1 像素，配合 Shift 移动 10 像素。
 3. 悬停图标查看名称和快捷键。按 `V` 选择、`R` 画矩形、`A` 画箭头、`P` 用画笔、`T` 加文字、`N` 加编号。选择色块和大小样本，或在选区内滚动调节大小。用文字工具点回已有文字即可改字，Enter 确认，Shift + Enter 换行，Esc 放弃修改。
-4. **敏感内容请用实色遮挡 `B`**。马赛克 `M` 只降低可读性。第一次添加标注后会释放选区外的画面，此后可向内裁剪，换区域请点「重截」。
-5. 用选择工具移动标注，Delete 删除，Ctrl + Z 撤销，Ctrl + Y 或 Ctrl + Shift + Z 重做。画布上按空格切换纯净预览。Tab 和 Shift + Tab 在按钮间移动，Enter 或空格执行当前按钮。Esc 逐步结束操作并取消截图。
+4. **敏感内容请用实色遮挡 `B`**。马赛克 `M` 只降低可读性。缩小选区时，移到选区外的遮挡和马赛克仍会显示。
+5. 标注后仍可拖动外侧控制点扩大或缩小选区。按 `V` 后，拖动选区内空白处可移动选区，拖动标注可移动它，从选区外拖动可重新框选。标注跟随原图，扩大选区可以找回暂时裁掉的内容。复制、保存和固定只使用最终选区。要重新获取桌面画面，请点「重截」。
+6. Delete 删除选中的标注，Ctrl + Z 撤销，Ctrl + Y 或 Ctrl + Shift + Z 重做。标注后的选区调整也可撤销。画布上按空格切换纯净预览。Tab 和 Shift + Tab 在按钮间移动，Enter 或空格执行当前按钮。Esc 逐步结束操作并取消截图。
 
 | 操作 | 快捷键 | 结果 |
 | --- | --- | --- |
@@ -80,7 +81,7 @@ Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
 
 截图期间灵动岛和已有贴图隐藏，任务和通知继续更新，结束后不会补弹。截图只在主动操作时采集，图片和标注不进配置、诊断、网页或网络。固定不会自动复制或保存。默认请求 Windows [跳过剪贴板历史和云同步](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats)，其他剪贴板软件仍可能读取图片。共享屏幕前请隐藏贴图。
 
-首版面向 SDR。受保护内容可能为空或无法截取，HDR 颜色可能有偏差。每次冻结的屏幕像素合计最多 192 MiB。贴图最多 24 张，原始像素合计最多 128 MiB。超限后可缩小选区、关闭旧贴图或另存文件。
+首版面向 SDR。受保护内容可能为空或无法截取，HDR 颜色可能有偏差。为方便反复调整选区，编辑期间会在内存中保留本次冻结的屏幕画面，原始像素合计最多 192 MiB。编辑和输出结束后释放。贴图只保留最终合成图，继续编辑时最多可扩大到这张图的原始范围。贴图最多 24 张，原始像素合计最多 128 MiB。超限后可缩小选区、关闭旧贴图或另存文件。
 
 ## 系统状态
 
@@ -232,7 +233,7 @@ pwsh -NoProfile -File .\scripts\test-windows.ps1 -LiveSignals
 cargo test --release --locked native_capture_fixture -- --ignored --nocapture
 ```
 
-在**没有敏感信息的交互桌面**上可另跑[实机测试](./src/desktop/capture/tests/interactive.rs)。它短暂显示并读取测试画面，核对合成图和贴图的实际像素，仅将匹配测试图的选区写入 `target\capture-fixture\desktop-标注.png`。运行时请勿遮住测试图。默认不改剪贴板。仅在可清空的测试环境中另设 `DISLAND_LIVE_COPY=replace`，这会**覆盖当前剪贴板**。
+在**没有敏感信息的交互桌面**上可另跑[实机测试](./src/desktop/capture/tests/interactive.rs)。它短暂显示并读取测试画面，核对标注前后和拖动时的遮罩、扩大选区后恢复的原图、选区外的实色遮挡及最终贴图的实际像素，仅将匹配测试图的选区写入 `target\capture-fixture\desktop-标注.png`。运行时请勿遮住测试图。默认不改剪贴板。仅在可清空的测试环境中另设 `DISLAND_LIVE_COPY=replace`，这会**覆盖当前剪贴板**。
 
 ```powershell
 $env:DISLAND_LIVE_CAPTURE = '1'
@@ -240,7 +241,7 @@ try { cargo test --release --locked live_desktop_capture -- --ignored --nocaptur
 finally { Remove-Item -LiteralPath Env:DISLAND_LIVE_CAPTURE }
 ```
 
-普通窗口回归的 `-Capture` 只留存测试窗口图。**仅在已清空敏感内容的交互测试桌面**，单独运行 `pwsh -NoProfile -File .\scripts\test-windows.ps1 -ScreenshotFlow`。它会读取当前桌面，验证速览入口、框选、矩形、取消另存、固定确认和单张关闭，不保存或复制图像。
+普通窗口回归的 `-Capture` 只留存测试窗口图。**仅在已清空敏感内容的交互测试桌面**，单独运行 `pwsh -NoProfile -File .\scripts\test-windows.ps1 -ScreenshotFlow`。它会读取当前桌面，验证速览入口、框选、矩形标注后扩大选区、撤销与重做、取消另存、固定后的尺寸和单张关闭，不保存或复制图像。
 
 人工复验时，在不同缩放比例的左右屏跨屏框选棋盘格，检查尺寸与接缝。用中文输入法输入两行文字，遮挡模拟账号后比较 PNG、可清空的测试剪贴板及贴图。检查热键冲突、取消保存、剪贴板占用、鼠标穿透与托盘恢复。在其他程序持续输入时移动贴图，验证不抢焦点。覆盖全屏、锁屏、睡眠、拔屏和退出。
 

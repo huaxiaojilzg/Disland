@@ -648,14 +648,6 @@ impl Controller {
                     Err(err) => self.fail(err),
                 }
             }
-            Outcome::Trimmed(result) => {
-                if let Some(e) = s.editor()
-                    && let Err(err) = result.and_then(|im| e.trimmed(im))
-                {
-                    // Never continue editing with the discarded desktop still resident.
-                    self.fail(err);
-                }
-            }
             Outcome::Exported(result) => {
                 let reopen = s.editor().and_then(|e| e.reopen);
                 let result = result.and_then(|image| {
@@ -847,14 +839,7 @@ impl Controller {
         ) {
             s.last_input = Instant::now();
         }
-        let intent = e.handle(msg);
-        if let Some(job) = e.trim()
-            && let Err(err) = self.worker.submit(&s.ticket, job)
-        {
-            self.fail(err);
-            return true;
-        }
-        match intent {
+        match e.handle(msg) {
             Ok(editor::Intent::Pass) => return false,
             Ok(editor::Intent::Stay) => {
                 if msg.message == window::CLICK {

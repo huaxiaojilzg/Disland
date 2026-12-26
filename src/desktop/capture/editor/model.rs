@@ -31,8 +31,8 @@ pub(super) struct Model {
     pub style: Style,
     pub selected: Option<usize>,
     pub pointer: Point,
-    pub locked: bool,
-    bounds: Rect,
+    pin: bool,
+    pub(super) bounds: Rect,
     windows: Vec<backend::SnapWindow>,
     drag: Option<Drag>,
     areas: Vec<Rect>,
@@ -58,7 +58,7 @@ impl Model {
             style: Style::default(),
             selected: None,
             pointer: bounds.center(),
-            locked: reopen,
+            pin: reopen,
             bounds,
             windows,
             drag: None,
@@ -80,18 +80,21 @@ impl Model {
             .unwrap_or(self.bounds)
     }
 
+    fn on_screen(&self, p: Point) -> bool {
+        self.areas.iter().any(|r| r.contains(p))
+    }
+
     // With half-open rectangles the far edge is normally the pointer
     // coordinate. A display can end in the middle of the virtual desktop.
     // Include its last pixel only where the pointer cannot go one pixel
     // further. At a shared seam selection stays continuous.
     fn far_edge(&self, p: Point) -> Point {
-        let on_screen = |q| self.areas.iter().any(|r| r.contains(q));
-        if !on_screen(p) {
+        if !self.on_screen(p) {
             return p;
         }
         p.shift(
-            i32::from(!on_screen(p.shift(1, 0))),
-            i32::from(!on_screen(p.shift(0, 1))),
+            i32::from(!self.on_screen(p.shift(1, 0))),
+            i32::from(!self.on_screen(p.shift(0, 1))),
         )
     }
 
@@ -106,18 +109,28 @@ impl Model {
                 let last = self.far_edge(self.pointer);
                 r.right = first.x.max(last.x);
                 r.bottom = first.y.max(last.y);
+                // Keep the existing preview (especially privacy masks) when
+                // a drag briefly crosses its starting row or column.
                 r.intersect(self.bounds)
+                    .or_else(|| self.doc.as_ref().map(|d| d.scene.rect))
             }
             Some(Drag::Resize {
                 start,
                 grip,
                 original,
             }) => {
-                let limit = if self.locked { original } else { self.bounds };
                 let p = self.point();
-                let mut next = grip.adjust(original, limit, p.x - start.x, p.y - start.y);
-                if !self.locked {
+                let mut next = grip.adjust(original, self.bounds, p.x - start.x, p.y - start.y);
+                // A handle grabbed a few pixels outside the crop still
+                // reaches each exposed physical edge, including the first row.
+                if !self.pin && self.on_screen(p) {
                     let edge = self.far_edge(p);
+                    if grip.0 < 0 && p.x < start.x && !self.on_screen(p.shift(-1, 0)) {
+                        next.left = p.x.min(original.right - 1);
+                    }
+                    if grip.1 < 0 && p.y < start.y && !self.on_screen(p.shift(0, -1)) {
+                        next.top = p.y.min(original.bottom - 1);
+                    }
                     if grip.0 > 0 && p.x > start.x && edge.x > p.x {
                         next.right = edge.x;
                     }
@@ -133,6 +146,16 @@ impl Model {
 
     fn point(&self) -> Point {
         self.view.unproject(self.pointer)
+    }
+
+    // A drawing tool must still be able to mark every pixel, right up to
+    // the edge. Its handles are on the shaded side of the outline.
+    pub fn grip(&self, p: Point, radius: i32) -> Option<Grip> {
+        let screen = self.view.rect(self.doc.as_ref()?.scene.rect);
+        if self.tool != Tool::Select && screen.contains(p) {
+            return None;
+        }
+        screen.handle(p, radius)
     }
 
     pub fn motion(&mut self, p: Point) {
@@ -151,7 +174,7 @@ impl Model {
 
     pub fn press(&mut self, radius: i32) -> bool {
         let p = self.point();
-        let Some(doc) = &mut self.doc else {
+        let Some(doc) = &self.doc else {
             self.drag = Some(Drag::Region {
                 start: self.pointer,
                 snap: self.snap(),
@@ -160,9 +183,7 @@ impl Model {
         };
         let r = doc.scene.rect;
         let screen = self.view.rect(r);
-        if self.tool == Tool::Select
-            && let Some(grip) = screen.handle(self.pointer, radius)
-        {
+        if let Some(grip) = self.grip(self.pointer, radius) {
             self.drag = Some(Drag::Resize {
                 start: p,
                 grip,
@@ -173,10 +194,16 @@ impl Model {
         }
         if !screen.contains(self.pointer) {
             self.selected = None;
-            if !self.locked {
+            if !self.pin && self.tool == Tool::Select {
                 self.drag = Some(Drag::Region {
                     start: self.pointer,
-                    snap: self.snap(),
+                    // A stray click should never replace an edited crop with
+                    // a whole window. An intentional drag can still reframe it.
+                    snap: if doc.can_undo() || doc.can_redo() {
+                        r
+                    } else {
+                        self.snap()
+                    },
                 });
             }
             return false;
@@ -188,7 +215,7 @@ impl Model {
                 if let Some(index) = self.selected {
                     self.style = doc.scene.marks[index].style;
                     self.drag = Some(Drag::Move { start: p, index });
-                } else if !self.locked {
+                } else {
                     self.drag = Some(Drag::Resize {
                         start: p,
                         grip: Grip(0, 0),
@@ -275,21 +302,28 @@ impl Model {
         self.drag.take().is_some()
     }
 
+    fn select(&mut self, r: Rect) -> Result<(), Failure> {
+        if bytes(r).is_none()
+            || self.bounds.intersect(r) != Some(r)
+            || !self.areas.iter().any(|a| a.intersect(r).is_some())
+        {
+            return Err(Failure::Size);
+        }
+        match &mut self.doc {
+            Some(doc) if self.pin || doc.can_undo() || doc.can_redo() => doc.select(r),
+            // Before the first edit, adjusting a fresh capture doesn't
+            // create undo steps or require a discard confirmation.
+            _ => self.doc = Some(Document::new(r)),
+        }
+        Ok(())
+    }
+
     pub fn release(&mut self) -> Result<(), Failure> {
         let region = self.region();
         match self.drag.take() {
             Some(Drag::Region { .. }) | Some(Drag::Resize { .. }) => {
                 if let Some(r) = region {
-                    if bytes(r).is_none() || !self.areas.iter().any(|a| a.intersect(r).is_some()) {
-                        return Err(Failure::Size);
-                    }
-                    if self.locked {
-                        if let Some(d) = &mut self.doc {
-                            d.crop(r);
-                        }
-                    } else {
-                        self.doc = Some(Document::new(r));
-                    }
+                    self.select(r)?;
                 }
                 self.selected = None;
             }
@@ -318,7 +352,6 @@ impl Model {
         let d = self.doc.as_mut().ok_or(Failure::Size)?;
         let index = d.add(m).ok_or(Failure::Limit)?;
         self.selected = Some(index);
-        self.locked = true;
         self.windows.clear();
         Ok(())
     }
@@ -328,11 +361,10 @@ impl Model {
             let rect = d.scene.rect;
             if let Some(i) = self.selected {
                 d.replace(i, Some(d.scene.marks[i].moved(dx, dy, rect)));
-            } else if !self.locked {
+            } else {
                 let next = rect.shifted(dx, dy).fit(self.bounds);
-                if self.areas.iter().any(|a| a.intersect(next).is_some()) {
-                    d.scene.rect = next;
-                }
+                // Ignore a nudge into a gap between displays.
+                let _ = self.select(next);
             }
         }
     }
@@ -496,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn drawing_locks_selection_and_one_drag_creates_one_undo_item() {
+    fn drawing_keeps_selection_adjustable_and_one_drag_creates_one_undo_item() {
         let r = Rect::new(10, 10, 110, 110);
         let mut m = Model::new(vec![r.expand(200)], vec![], View::desktop(), Some(r), false);
         m.change(Action::Tool(Tool::Pen));
@@ -506,9 +538,9 @@ mod tests {
             m.motion(Point::new(x, 50));
         }
         assert_eq!(m.preview().unwrap().marks.len(), 1);
-        assert!(!m.locked);
+        assert!(!m.doc.as_ref().unwrap().can_undo());
         m.release().unwrap();
-        assert!(m.locked);
+        let original = m.doc.as_ref().unwrap().scene.marks.clone();
         m.change(Action::Undo);
         assert!(!m.doc.as_ref().unwrap().can_undo());
         m.change(Action::Redo);
@@ -516,12 +548,93 @@ mod tests {
         m.motion(r.start());
         m.press(5);
         m.motion(Point::new(-50, 22));
+        let adjusted = Rect::new(-50, 22, 110, 110);
+        assert_eq!(m.region(), Some(adjusted));
         m.release().unwrap();
-        assert_eq!(m.region(), Some(Rect::new(10, 22, 110, 110)));
+        assert_eq!(m.region(), Some(adjusted));
+        assert_eq!(m.doc.as_ref().unwrap().scene.marks, original);
         m.change(Action::Undo);
-        m.nudge(10, 0);
         assert_eq!(m.region(), Some(r));
-        assert_eq!(m.doc.as_ref().unwrap().scene.marks.len(), 1);
+        m.change(Action::Redo);
+        assert_eq!(m.region(), Some(adjusted));
+        m.nudge(10, 0);
+        assert_eq!(m.region(), Some(adjusted.shifted(10, 0)));
+        m.change(Action::Undo);
+        assert_eq!(m.region(), Some(adjusted));
+        assert_eq!(m.doc.as_ref().unwrap().scene.marks, original);
+    }
+
+    #[test]
+    fn outer_handles_and_border_reach_every_edge_without_stealing_ink() {
+        let bounds = Rect::new(-640, -200, 0, 440);
+        let r = bounds.expand(-80);
+        for (p, grip) in r.expand(3).grips() {
+            let mut m = Model::new(vec![bounds], vec![], View::desktop(), Some(r), false);
+            m.change(Action::Tool(Tool::Redact));
+            assert_eq!(m.grip(p, 6), Some(grip));
+            assert_eq!(m.grip(r.start(), 6), None);
+            assert_eq!(m.grip(r.end().shift(-1, -1), 6), None);
+            m.motion(p);
+            m.press(6);
+            m.motion(bounds.clamp_point(p.shift(grip.0 * 90, grip.1 * 90)));
+            m.release().unwrap();
+            assert_eq!(
+                m.region(),
+                Some(grip.adjust(r, bounds, grip.0 * 80, grip.1 * 80))
+            );
+            assert!(m.doc.as_ref().unwrap().scene.marks.is_empty());
+        }
+        let m = Model::new(vec![bounds], vec![], View::desktop(), Some(r), false);
+        for (p, grip) in [
+            (r.start().shift(32, 0), Grip(0, -1)),
+            (r.start().shift(0, 34), Grip(-1, 0)),
+            (r.end().shift(-28, 0), Grip(0, 1)),
+            (r.end().shift(0, -36), Grip(1, 0)),
+        ] {
+            assert_eq!(m.grip(p, 6), Some(grip));
+        }
+    }
+
+    #[test]
+    fn reframing_preserves_marks_and_cancelled_or_invalid_drags_do_not_commit() {
+        let bounds = Rect::new(0, 0, 600, 400);
+        let r = Rect::new(100, 50, 400, 240);
+        let mut m = Model::new(vec![bounds], vec![], View::desktop(), Some(r), false);
+        m.change(Action::Tool(Tool::Redact));
+        m.motion(Point::new(120, 90));
+        m.press(6);
+        m.motion(Point::new(170, 140));
+        m.release().unwrap();
+        let marks = m.preview().unwrap().marks;
+        m.change(Action::Tool(Tool::Select));
+        let start = Point::new(500, 310);
+        m.motion(start);
+        m.press(6);
+        assert_eq!(m.region(), Some(r));
+        m.motion(start.shift(-160, 0));
+        assert_eq!(m.preview().unwrap().marks, marks);
+        m.release().unwrap();
+        assert_eq!(m.region(), Some(r));
+        let next = Rect::new(330, 200, 500, 310);
+        for cancel in [true, false] {
+            m.motion(start);
+            m.press(6);
+            m.motion(next.start());
+            assert_eq!(m.region(), Some(next));
+            if cancel {
+                assert!(m.abandon());
+                assert_eq!(m.region(), Some(r));
+            } else {
+                m.release().unwrap();
+                assert_eq!(m.region(), Some(next));
+                assert_eq!(m.preview().unwrap().marks, marks);
+            }
+        }
+        m.change(Action::Undo);
+        assert_eq!(m.region(), Some(r));
+        assert_eq!(m.preview().unwrap().marks, marks);
+        m.change(Action::Undo);
+        assert!(m.preview().unwrap().marks.is_empty());
     }
 
     #[test]
@@ -533,7 +646,15 @@ mod tests {
         m.press(5);
         m.motion(screen.end().shift(-60, -10));
         m.release().unwrap();
-        assert_eq!(m.region(), Some(Rect::new(-800, -50, 80, 530)));
+        let smaller = Rect::new(-800, -50, 80, 530);
+        assert_eq!(m.region(), Some(smaller));
+        m.motion(m.view.rect(smaller).end());
+        m.press(5);
+        m.motion(screen.end().shift(200, 200));
+        m.release().unwrap();
+        assert_eq!(m.region(), Some(r));
+        m.change(Action::Undo);
+        assert_eq!(m.region(), Some(smaller));
         m.change(Action::Undo);
         assert_eq!(m.region(), Some(r));
     }

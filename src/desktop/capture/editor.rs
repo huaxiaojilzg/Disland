@@ -32,11 +32,11 @@ pub(super) struct Editor {
     panes: Vec<Pane>,
     host: Display,
     locale: Locale,
+    // One frozen source for the session. Only export crops the pixels.
     tiles: Tiles,
     model: Model,
     show_bar: bool,
     wheel_remainder: i32,
-    trimmed: bool,
     pub reopen: Option<u64>,
     pub error: Option<Failure>,
     pub busy: bool,
@@ -121,7 +121,6 @@ impl Editor {
             pending_activation: None,
             show_bar: true,
             wheel_remainder: 0,
-            trimmed: reopen.is_some(),
             reopen,
             error: None,
             busy: false,
@@ -182,26 +181,6 @@ impl Editor {
 
     pub fn region(&self) -> Option<Rect> {
         self.model.region()
-    }
-
-    pub fn trim(&mut self) -> Option<worker::Job> {
-        if !self.model.locked || self.trimmed {
-            return None;
-        }
-        let r = self.model.doc.as_ref()?.scene.rect;
-        self.trimmed = true;
-        Some(worker::Job::Trim(self.tiles.clone(), r))
-    }
-
-    pub fn trimmed(&mut self, tiles: Tiles) -> Result<(), Failure> {
-        self.tiles = tiles;
-        for pane in &mut self.panes {
-            pane.canvas
-                .cache(&self.tiles, self.model.view)
-                .map_err(|_| Failure::Draw)?;
-        }
-        self.refresh();
-        Ok(())
     }
 
     fn draw(&self, pane: &Pane) -> Result<(), Failure> {
@@ -424,9 +403,7 @@ impl Editor {
             return IDC_CROSS;
         };
         let region = self.model.view.rect(doc.scene.rect);
-        if self.model.tool == Tool::Select
-            && let Some(grip) = region.handle(p, (dpi * 6 / 96).max(4) as i32)
-        {
+        if let Some(grip) = self.model.grip(p, (dpi * 6 / 96).max(4) as i32) {
             return match grip {
                 Grip(0, _) => IDC_SIZENS,
                 Grip(_, 0) => IDC_SIZEWE,
@@ -437,12 +414,7 @@ impl Editor {
         if region.contains(p) {
             match self.model.tool {
                 Tool::Text => return IDC_IBEAM,
-                Tool::Select
-                    if !self.model.locked
-                        || doc.scene.hit(self.model.view.unproject(p)).is_some() =>
-                {
-                    return IDC_SIZEALL;
-                }
+                Tool::Select => return IDC_SIZEALL,
                 _ => {}
             }
         }
