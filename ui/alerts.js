@@ -44,7 +44,7 @@ function removeFlash() {
 }
 
 function noticeBanner(keys) {
-  if (!keys.length || !board || drag || document.hidden ||
+  if (!keys.length || !board || board.demo || drag || document.hidden ||
       current().view !== 'compact' || areaHeight < 180) return;
   const first = noticeItem(keys[0]);
   if (!first) return;
@@ -130,7 +130,7 @@ function notificationSettings() {
         <span>${copy.notice.apps}<small>${p.whitelist ? copy.notice.selectedHint : copy.notice.allHint}</small></span>${icon('arrow')}</button>
     </div><div class="option-label">${copy.notice.duration}</div>
     <div class="filters" role="group" aria-label="${copy.notice.duration}">${times}</div>
-    ${board.saveFailed ? `<div class="save-error">${copy.saveFailed}</div>` : ''}</div>`;
+    ${board.storage ? `<div class="save-error">${copy.saveFailed}</div>` : ''}</div>`;
 }
 
 function sendersView() {

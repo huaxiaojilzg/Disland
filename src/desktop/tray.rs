@@ -18,6 +18,7 @@ pub(super) enum Choice {
     More,
     Settings,
     Refresh,
+    HideTitles,
     Tether,
     Greeting,
     SetLanguage(Language),
@@ -63,9 +64,16 @@ impl Tray {
 
     pub fn update(&mut self, board: &Board) {
         let (active, unread) = board.counts();
+        let pending = board
+            .tasks
+            .iter()
+            .filter(|t| t.kind == crate::model::Kind::Pending)
+            .count();
         self.tip(board.locale.text(
-            &format!("Disland · 黑猫值班 · 未读 {unread} · 进行中 {active}"),
-            &format!("Disland · Cat on duty · {unread} unread · {active} running"),
+            &format!("Disland · 黑猫值班 · 未读 {unread} · 进行中 {active} · 待确认 {pending}"),
+            &format!(
+                "Disland · Cat on duty · {unread} unread · {active} running · {pending} pending"
+            ),
         ));
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &self.data);
@@ -109,6 +117,12 @@ pub(super) fn menu(window: HWND, board: &Board, display: Screen, compact: bool) 
             text("收起灵动岛", "Collapse island")
         },
         Toggle,
+        false,
+    );
+    push(
+        menu,
+        text("立即隐藏任务标题", "Hide task titles now"),
+        HideTitles,
         false,
     );
     push(menu, text("更多任务", "More tasks"), More, false);
