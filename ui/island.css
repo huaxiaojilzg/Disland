@@ -115,6 +115,8 @@ h2 { font-size:21px; margin:0 0 10px; overflow-wrap:anywhere }
 [data-view=settings] .bar { justify-content:space-between; padding-bottom:10px }
 [data-view=settings] .stretch { display:none }
 .option-label { color:var(--muted); font-size:13px; margin:2px 0 6px 14px }
+.languages { margin-bottom:14px }
+.languages button { height:32px }
 .options { overflow:hidden }
 .option {
   position:relative; display:grid; grid-template-columns:30px minmax(0,1fr) 44px;
@@ -158,13 +160,13 @@ html.narrow #island:not([data-view=compact]) { padding:11px 12px 14px }
 html.narrow .bar .brand { gap:4px }
 html.narrow .bar .more { padding-inline:8px }
 /* Size the header against the actual panel and text, including single-task views. */
-@container (max-width:30em) {
+@container (max-width:36em) {
   .counts { order:4; margin:0; width:100%; padding:4px 5px 0; font-size:13px }
   .bar { flex-wrap:wrap }
 }
 @container (max-width:18em) {
   .brand .suffix, .bar .more svg, .filters .mark { display:none }
-  .filters button:last-child { flex:1.25 }
+  .filters:not(.languages) button:last-child { flex:1.25 }
 }
 html.narrow .cards .slot { padding:4px 6px }
 html.narrow .compact .brand span:not(.warning) { display:none }

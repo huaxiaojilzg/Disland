@@ -279,8 +279,7 @@ impl Source {
                 .values
                 .get(thread)
                 .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("未命名任务");
+                .unwrap_or_default();
             for turn in &log.timeline.turns {
                 let task = Task {
                     thread: thread.clone(),
@@ -288,7 +287,8 @@ impl Source {
                     title: title.into(),
                     at: turn.at,
                     phase: turn.phase,
-                    note: turn.summary(),
+                    activity: turn.activity,
+                    duration_ms: turn.duration_ms,
                 };
                 let entry = tasks.entry(task.id()).or_insert_with(|| task.clone());
                 if entry.at < task.at {
@@ -353,7 +353,10 @@ mod tests {
         assert_eq!(end, length);
         assert_eq!(timeline.turns.len(), 1);
         assert_eq!(timeline.turns[0].phase, Phase::Running);
-        assert_eq!(timeline.turns[0].note, "最近执行了命令");
+        assert_eq!(
+            timeline.turns[0].activity,
+            Some(crate::model::Activity::Command)
+        );
     }
 
     #[test]

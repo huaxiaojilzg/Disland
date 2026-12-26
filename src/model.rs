@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::language::{Language, Locale};
 use crate::settings::Settings;
 
 pub fn now_ms() -> u64 {
@@ -20,6 +21,17 @@ pub enum Phase {
     Interrupted,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Activity {
+    Command,
+    FileChange,
+    Tool,
+    Search,
+    Image,
+    Progress,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Task {
     pub thread: String,
@@ -28,7 +40,8 @@ pub struct Task {
     pub phase: Phase,
     /// Milliseconds since epoch, at start for running tasks or finish otherwise.
     pub at: u64,
-    pub note: String,
+    pub activity: Option<Activity>,
+    pub duration_ms: Option<u64>,
 }
 
 impl Task {
@@ -55,7 +68,8 @@ pub struct DisplayTask {
     pub previous: bool,
     pub phase: Phase,
     pub at: u64,
-    pub note: String,
+    pub activity: Option<Activity>,
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -72,6 +86,8 @@ pub enum Health {
 pub struct Board {
     pub tasks: Vec<DisplayTask>,
     pub shortlist: Vec<String>,
+    pub language: Language,
+    pub locale: Locale,
     pub hide_tether: bool,
     pub mute_greeting: bool,
     pub health: Health,
@@ -115,7 +131,8 @@ impl Board {
                     previous,
                     phase: task.phase,
                     at: task.at,
-                    note: task.note.clone(),
+                    activity: task.activity,
+                    duration_ms: task.duration_ms,
                 })
             })
             .collect();
@@ -144,6 +161,8 @@ impl Board {
         Self {
             tasks: rows,
             shortlist,
+            language: settings.language,
+            locale: settings.language.resolve(),
             hide_tether: settings.hide_tether,
             mute_greeting: settings.mute_greeting,
             ..Self::default()
@@ -185,7 +204,8 @@ mod tests {
             title: String::new(),
             phase,
             at,
-            note: String::new(),
+            activity: None,
+            duration_ms: None,
         }
     }
 

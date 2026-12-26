@@ -1,3 +1,4 @@
+use crate::language::Language;
 use crate::model::{Board, Health, Phase, Task, now_ms};
 use crate::settings::Settings;
 use crate::source::Source;
@@ -13,6 +14,7 @@ pub enum Command {
     Refresh,
     Viewed { id: String },
     Mark { id: String, read: bool },
+    SetLanguage(Language),
     ToggleTether,
     ToggleGreeting,
     Stop,
@@ -82,6 +84,10 @@ impl Engine {
                     self.settings.mark(&id, task.at, read);
                     self.dirty = true;
                 }
+            }
+            Command::SetLanguage(language) => {
+                self.dirty |= self.settings.language != language;
+                self.settings.language = language;
             }
             Command::ToggleTether => {
                 self.settings.hide_tether = !self.settings.hide_tether;
