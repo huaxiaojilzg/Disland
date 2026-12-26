@@ -62,10 +62,13 @@ button:hover { background:#e4e3f1 }
 .flow strong { color:#21243c; font-size:17px }
 .flow small { grid-column:2; color:var(--dim); font-size:13px }
 .flow i { color:#a09ab5; font-style:normal; font-size:22px }
-.dot,.ring { width:13px; height:13px; border-radius:50%; display:block; justify-self:center }
-.dot { background:#20b981 }
+.dot { width:13px; height:13px; border-radius:50%; display:block; justify-self:center; background:#20b981 }
 .keep { box-shadow:0 0 0 3px white, 0 0 0 5px #94dec2 }
-.ring { width:17px; height:17px; border:3px solid #c7e3f8; border-left-color:#1484c7; border-top-color:#1484c7; transform:rotate(30deg) }
+.dot.running { background:#1674db; box-shadow:0 0 0 4px #1674db24 }
+@media screen and (prefers-reduced-motion:no-preference) {
+  .dot.running { animation:breathe 2.4s ease-in-out infinite }
+  @keyframes breathe { 50% { transform:scale(.8); opacity:.65 } }
+}
 .check { color:#68738e; font-size:21px; line-height:1; text-align:center }
 table { width:100%; border-collapse:collapse; text-align:left; font-size:15px; color:var(--muted) }
 td,th { padding:17px 20px 17px 0; border-bottom:1px solid var(--rule); vertical-align:top }
