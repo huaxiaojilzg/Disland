@@ -1,5 +1,6 @@
 //! Read-only local adapter. Windows may defer mtime updates while another
 //! process holds the log open, so query lengths through fresh file handles.
+use crate::diagnostics::{Issue, Records, Report};
 use crate::events::{self, Session, Timeline};
 use crate::model::{Health, Task};
 use std::collections::{HashMap, HashSet};
@@ -21,11 +22,14 @@ pub struct Source {
 pub struct Scan {
     pub health: Health,
     pub tasks: Vec<Task>,
+    pub report: Report,
 }
 
 #[derive(Default)]
 struct Names {
+    records: Records,
     values: HashMap<String, String>,
+    duplicates: HashSet<String>,
     stamp: Option<Stamp>,
 }
 
@@ -38,6 +42,7 @@ struct Log {
     thread: Option<String>,
     timeline: Timeline,
     skipped: bool,
+    unfinished: bool,
 }
 
 // Truncating and rewriting a Windows file can keep its creation time even
@@ -89,7 +94,8 @@ fn records(
     start: u64,
     end: u64,
     mut use_line: impl FnMut(&[u8]),
-) -> io::Result<u64> {
+) -> io::Result<(u64, usize)> {
+    let mut oversized = 0;
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::with_capacity(64 * 1024, file.take(end.saturating_sub(start)));
     let mut offset = start;
@@ -111,14 +117,19 @@ fn records(
                 file.seek(SeekFrom::Start(end - 1))?;
                 let mut b = [0];
                 file.read_exact(&mut b)?;
-                return Ok(if b[0] == b'\n' { end } else { offset });
+                return Ok(if b[0] == b'\n' {
+                    (end, oversized + 1)
+                } else {
+                    (offset, oversized)
+                });
             }
+            oversized += 1;
             offset += n + skipped;
         } else {
             break;
         }
     }
-    Ok(offset)
+    Ok((offset, oversized))
 }
 
 impl Names {
@@ -138,11 +149,24 @@ impl Names {
         let stamp = Stamp::for_file(&file)?;
         if self.stamp.as_ref() != Some(&stamp) {
             let mut values = HashMap::new();
-            records(&mut file, 0, stamp.length, |line| {
+            let mut stats = Records::default();
+            let (end, oversized) = records(&mut file, 0, stamp.length, |line| {
                 if let Some((id, name)) = events::name(line) {
                     values.insert(id, name);
+                } else {
+                    stats.malformed += 1;
                 }
             })?;
+            stats.oversized = oversized;
+            stats.unfinished = usize::from(end < stamp.length);
+            // Count final names per thread, not historical rename records.
+            let mut seen = HashSet::new();
+            self.duplicates = values
+                .values()
+                .filter(|name| !seen.insert(*name))
+                .cloned()
+                .collect();
+            self.records = stats;
             self.values = values;
             self.stamp = Some(stamp);
         }
@@ -172,6 +196,7 @@ impl Log {
                 if stamp.length >= MAX_RECORD || self.thread.is_some() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
+                self.unfinished = stamp.length > 0;
                 return Ok(());
             }
             match events::session(&header) {
@@ -193,29 +218,47 @@ impl Log {
                 }
             }
         } else if !self.skipped {
-            self.offset = records(&mut file, self.offset, stamp.length, |line| {
+            let (offset, oversized) = records(&mut file, self.offset, stamp.length, |line| {
                 self.timeline.accept(line, baseline);
             })?;
+            self.timeline.records.oversized += oversized;
+            self.offset = offset;
         }
+        self.unfinished = !self.skipped && self.offset < stamp.length;
         self.boundary = next_boundary;
         self.stamp = Some(stamp);
         Ok(())
     }
 }
 
+// Align a tail window to a record boundary. If the first record extends
+// farther back than the limit, include enough of it for records() to count
+// it as oversized instead of silently discarding a leading fragment.
+fn align_tail(file: &mut File, end: u64) -> io::Result<u64> {
+    let limit = end.saturating_sub(MAX_RECORD);
+    let mut pos = end;
+    let mut block = [0_u8; 8192];
+    while pos > limit {
+        let size = (pos - limit).min(block.len() as u64) as usize;
+        pos -= size as u64;
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut block[..size])?;
+        if let Some(index) = block[..size].iter().rposition(|b| *b == b'\n') {
+            return Ok(pos + index as u64 + 1);
+        }
+    }
+    Ok(limit)
+}
+
 fn read_tail(file: &mut File, length: u64, baseline: u64) -> io::Result<(Timeline, u64)> {
     let mut window = FIRST_TAIL;
     loop {
-        let start = length.saturating_sub(window);
+        let start = align_tail(file, length.saturating_sub(window))?;
         let mut timeline = Timeline::default();
-        let mut fragment = start != 0;
-        let offset = records(file, start, length, |line| {
-            if fragment {
-                fragment = false;
-            } else {
-                timeline.accept(line, baseline);
-            }
+        let (offset, oversized) = records(file, start, length, |line| {
+            timeline.accept(line, baseline);
         })?;
+        timeline.records.oversized = oversized;
         if start == 0 || timeline.reached_history {
             return Ok((timeline, offset));
         }
@@ -245,6 +288,17 @@ fn discover(dir: &Path, depth: usize, paths: &mut HashSet<PathBuf>) -> io::Resul
 }
 
 impl Source {
+    pub fn unique_index_title(&self, thread: &str, title: &str) -> bool {
+        !title.is_empty()
+            && self.index.records == Records::default()
+            && self
+                .index
+                .values
+                .get(thread)
+                .is_some_and(|name| name == title)
+            && !self.index.duplicates.contains(title)
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
@@ -253,21 +307,45 @@ impl Source {
         }
     }
 
+    pub fn invalidate(&mut self) {
+        for log in self.files.values_mut() {
+            log.stamp = None;
+        }
+        self.index = Names::default();
+    }
+
     pub fn scan(&mut self, baseline: u64) -> io::Result<Scan> {
         let mut paths = HashSet::new();
         discover(&self.root.join("sessions"), 0, &mut paths)?;
-        let mut partial = self
-            .index
-            .refresh(&self.root.join("session_index.jsonl"))
-            .is_err();
+        let mut report = Report::default();
+        match self.index.refresh(&self.root.join("session_index.jsonl")) {
+            Err(error) => {
+                self.index = Names::default();
+                report.index = Some(Issue::from(&error));
+            }
+            Ok(()) if self.index.stamp.is_none() => report.index = Some(Issue::Missing),
+            Ok(()) => {
+                report.records = self.index.records;
+                if self.index.records.has_errors() {
+                    report.index = Some(Issue::Damaged);
+                }
+            }
+        }
         self.files.retain(|p, _| paths.contains(p));
         for path in paths {
             let log = self.files.entry(path.clone()).or_default();
             // Keep a previous observation on a sharing violation. A temporarily
             // unavailable file is not evidence of a completed turn.
-            if log.refresh(&path, baseline).is_err() {
-                partial = true;
+            if let Err(error) = log.refresh(&path, baseline) {
+                if error.kind() == io::ErrorKind::InvalidData {
+                    report.records.malformed += 1;
+                } else {
+                    report.unreadable += 1;
+                }
             }
+            report.records.add(log.timeline.records);
+            report.records.unfinished += usize::from(log.unfinished);
+            report.logs += usize::from(!log.skipped);
         }
         let mut tasks = HashMap::new();
         for log in self.files.values() {
@@ -279,25 +357,36 @@ impl Source {
                 .values
                 .get(thread)
                 .map(String::as_str)
-                .unwrap_or_default();
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    report.unnamed += usize::from(!log.timeline.turns.is_empty());
+                    ""
+                });
             for turn in &log.timeline.turns {
                 let task = Task {
                     thread: thread.clone(),
                     turn: turn.id.clone(),
                     title: title.into(),
                     at: turn.at,
+                    last_event: turn.last_event,
                     phase: turn.phase,
                     activity: turn.activity,
                     duration_ms: turn.duration_ms,
                 };
                 let entry = tasks.entry(task.id()).or_insert_with(|| task.clone());
-                if entry.at < task.at {
+                if (entry.at, entry.last_event, !entry.phase.unresolved())
+                    < (task.at, task.last_event, !task.phase.unresolved())
+                {
                     *entry = task;
                 }
             }
         }
         Ok(Scan {
-            health: if partial {
+            report,
+            health: if report.unreadable > 0
+                || report.records.has_errors()
+                || report.index.is_some_and(|issue| issue != Issue::Missing)
+            {
                 Health::Partial
             } else {
                 Health::Ready
@@ -321,20 +410,22 @@ mod tests {
         let mut lines = Vec::new();
         let mut collect = |line: &[u8]| lines.push(line.to_owned());
         let end = large.len() as u64;
-        assert_eq!(records(&mut file, 0, end, &mut collect).unwrap(), 0);
+        assert_eq!(records(&mut file, 0, end, &mut collect).unwrap().0, 0);
         file.write_all(b"\n").unwrap();
         assert_eq!(
-            records(&mut file, 0, end + 1, &mut collect).unwrap(),
+            records(&mut file, 0, end + 1, &mut collect).unwrap().0,
             end + 1
         );
         file.write_all(b"ok\nlast").unwrap();
         assert_eq!(
-            records(&mut file, 0, end + 8, &mut collect).unwrap(),
+            records(&mut file, 0, end + 8, &mut collect).unwrap().0,
             end + 4
         );
         file.write_all(b"\n").unwrap();
         assert_eq!(
-            records(&mut file, end + 4, end + 9, &mut collect).unwrap(),
+            records(&mut file, end + 4, end + 9, &mut collect)
+                .unwrap()
+                .0,
             end + 9
         );
         assert_eq!(lines, [b"ok\n".to_vec(), b"last\n".to_vec()]);

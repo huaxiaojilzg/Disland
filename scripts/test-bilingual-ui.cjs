@@ -74,16 +74,53 @@ async function verify(browser, locale) {
   await checkView('detail','detail',720,116);
   await demoAction('settings');
   await checkView('settings','settings',832,114);
+  await island.locator('[data-action=captureSettings]').click();
+  await checkView('captureSettings','capture',832,114);
+  assert.equal(await island.locator('[data-capture=region]').innerText(),en?'Region or window':'区域或窗口');
+  await island.locator('[data-action=back]').click();
+  await frame.locator('#island[data-view=settings] [data-action=captureSettings]:focus').waitFor();
+  await island.locator('[data-action=system]').click();
+  await island.locator('[data-system=all]').click();
+  await island.locator('[data-system=network][aria-checked=true]').waitFor();
+  await checkView('system','system',832,114);
+  const lastSwitch = island.locator('[data-system=followQuiet]');
+  assert.ok(await lastSwitch.evaluate(el => el.getBoundingClientRect().bottom <=
+    el.closest('.status-scroll').getBoundingClientRect().bottom+1));
+  await demoAction('volume');
+  await frame.locator('#flash [data-kind=volume]').waitFor();
+  await checkView('compact','volume',986,126);
+  await demoAction('battery');
+  await frame.locator('#flash [data-kind=battery]').waitFor();
+  await checkView('compact','battery',986,126);
+  // A low-battery alert intentionally suppresses simultaneous greetings.
+  // Reading the status dismisses it before the independent greeting test.
+  await frame.locator('#flash [data-kind=battery]').click();
+  await island.locator('[data-system=all]').waitFor();
   await demoAction('finish');
   await frame.locator('#greeting').waitFor();
   assert.equal(await frame.locator('.greet-copy').textContent(),en?'All done, meow!':'做好啦，喵！');
   await checkView('compact','greeting',986,152);
 
+  await demoAction('notify');
+  await frame.locator('#flash button').waitFor();
+  await checkView('compact','alert',986,126);
+  await frame.locator('#flash button').click();
+  await island.locator('[data-action=notificationSettings]').click();
+  await island.locator('[data-notify=preview]').click();
+  await island.locator('[data-notify=preview][aria-checked=true]').waitFor();
+  await checkView('notificationSettings','preferences',832,114);
+  await island.locator('[data-action=back]').click();
+  await checkView('notifications','inbox',832,114);
+  await island.locator('[data-action=notificationSettings]').click();
+  await island.locator('[data-notify=disable]').click();
+  await island.locator('[data-notify=enable]').waitFor();
+
   // Use the same asynchronous message path as a user switching languages.
   await demoAction('list');
   await island.locator('[data-filter=unread]').click();
-  const titles = () => island.locator('[data-open] .clip').allTextContents();
+  const titles = () => island.locator('.entry [data-task] .clip').allTextContents();
   const before = await titles();
+  assert.ok(before.length && before.every(Boolean),'Unread tasks must have visible titles');
   await island.locator('[data-action=settings]').click();
   const other = en?'zh-CN':'en';
   const option = island.locator(`[data-language="${other}"]`);
@@ -107,8 +144,8 @@ async function verify(browser, locale) {
     const initial = board;
     const task = {...initial.tasks[0],title:'',phase:'failed',kind:'read',durationMs:0};
     const offline = {...initial,health:'offline',lastSync:Date.now(),tasks:[task],shortlist:[]};
-    window.disland.receive({...offline,saveFailed:true});
-    const save = el.querySelector('.save-error').innerText;
+    window.disland.receive({...offline,storage:'denied'});
+    const save = el.querySelector('.summary-checks .check:last-child .warning').innerText;
     window.disland.rootView('list');
     const retry = el.querySelector('[data-action=refresh]').textContent;
     el.querySelector('[data-task]').click();
@@ -122,11 +159,13 @@ async function verify(browser, locale) {
     window.disland.receive(initial);
     return {save,retry,title,summary,message,link};
   });
-  assert.equal(warnings.save,en?'Local changes not saved':'本地状态未保存');
+  assert.equal(warnings.save,en?'Not saved':'未保存');
   assert.equal(warnings.retry,en?'Retry':'重试');
   assert.equal(warnings.title,en?'Untitled task':'未命名任务');
   assert.equal(warnings.summary,en?'Failed · under 1s':'失败 · 用时 不到 1 秒');
-  assert.ok(warnings.message.includes(en?'Last sync':'上次同步'));
+  assert.ok(warnings.message.includes(en?'Tasks from the last sync':'上次同步的任务'));
+  assert.match(warnings.message,/\d{1,2}:\d{2}/,'Last sync time is visible');
+  assert.doesNotMatch(warnings.message,/CODEX_HOME|sessions/);
   assert.ok(warnings.link.includes(en?'Invalid conversation ID':'会话编号不可用'));
   const overflow = await island.evaluate(el => {
     const failures = [];
@@ -137,7 +176,7 @@ async function verify(browser, locale) {
         const tasks = initial.tasks.slice(0,n);
         const sample = {...initial,tasks,shortlist:tasks.map(t => t.id)};
         window.disland.receive(sample);
-        for (const view of ['compact','overview','list','settings']) {
+        for (const view of ['compact','overview','list','settings','captureSettings']) {
           window.disland.rootView(view);
           if (el.scrollWidth > el.clientWidth+1) failures.push({width,n,view});
         }
