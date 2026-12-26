@@ -12,14 +12,14 @@ Disland 是一个用 Rust 编写的 Windows 桌面灵动岛。它紧贴屏幕工
 
 ### 安装 Windows x64 版
 
-1. 前往 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest)，在 **Assets** 中下载文件名以 `-windows-x64-setup.exe` 结尾的安装程序。首次发布的 v0.2.6 未做代码签名，Windows 可能提示发布者未知。可用下方命令核对下载文件与同版 `SHA256SUMS.txt` 中的 SHA-256。
+1. 前往 [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest)，在 **Assets** 中下载文件名以 `-windows-x64-setup.exe` 结尾的安装程序。v0.2.7 安装包未做代码签名，Windows 可能提示发布者未知。可用下方命令核对下载文件与同版 `SHA256SUMS.txt` 中的 SHA-256。
 2. 如果正在使用旧版，请先从系统托盘退出 Disland。双击安装程序，按向导完成安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\Disland`，会创建开始菜单入口，可选桌面快捷方式。安装程序不申请管理员权限，已静态链接 Visual C++ 运行库。缺少 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)时，按提示从微软安装常青版运行时，再重新运行安装程序。
 3. 从开始菜单启动 Disland，用同一个 Windows 用户打开 Codex。无需输入 API 密钥或安装 Node.js。点击屏幕顶部的黑色常驻条展开任务。
 
-在下载目录中用 PowerShell 校验 v0.2.6 安装包，结果应与同版校验文件中的值一致。
+在下载目录中用 PowerShell 校验 v0.2.7 安装包，结果应与同版校验文件中的值一致。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Disland-0.2.6-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
 ```
 
 **升级与卸载**　退出 Disland 后运行新版安装程序即可升级。需要卸载时，在 Windows「设置 → 应用」中找到 Disland 并选择「卸载」。升级和卸载都会保留本地阅读记录、偏好和 WebView2 数据，不修改 Codex 会话。若需回退，请先卸载新版再运行旧版。原有免安装版可继续使用，切换时先退出旧进程。

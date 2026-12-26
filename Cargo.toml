@@ -1,6 +1,6 @@
 [package]
 name = "disland"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 rust-version = "1.92"
 description = "Windows desktop island for local Codex tasks"
