@@ -22,8 +22,8 @@
 
 ```powershell
 git fetch origin
-git worktree add --no-track -b feat/island-expand ..\Disland-island-expand origin/main
-git worktree add --no-track -b test/event-samples ..\Disland-event-samples origin/main
+git worktree add --no-track -b feat/island-expand ..\Disland-island-expand origin/dev
+git worktree add --no-track -b test/event-samples ..\Disland-event-samples origin/dev
 git worktree list
 ```
 
@@ -49,7 +49,8 @@ git worktree list
 
 ### 分支和提交
 
-- `main` 为集成分支。新任务从最新的 `origin/main` 建立 `<type>/<slug>` 分支，通过 PR 合入。任务标识使用小写英文、数字和短横线，例如 `feat/island-expand`。
+- `dev` 用于日常开发和集成。需要独立分支时，从最新的 `origin/dev` 建立 `<type>/<slug>` 分支，通过 PR 合入 `dev`。任务标识使用小写英文、数字和短横线，例如 `feat/island-expand`。
+- `release` 用于正式版本。发布前完成验证，从 `dev` 向 `release` 提交 PR，合入后以 `release` 上确认的提交构建正式版本。
 - 提交遵循 Conventional Commits，格式为 `<type>(<scope>): <简短说明>`。`scope` 表示受影响的模块，可省略。摘要用动词开头，推荐中文，标题控制在 72 个字符内。破坏性变更在冒号前加 `!`，正文说明影响和迁移方法。
 - 每次提交只解决一个问题。按路径暂存，提交前执行 `git diff --cached --check` 和 `git diff --cached`，确认已包含增量记录，并排除无关改动。
 - 禁止直接推送到 `main` 或改写共享分支历史。Agent 仅在获得相应授权后执行提交、推送、创建 PR、合并或发布。
