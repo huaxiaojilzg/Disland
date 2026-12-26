@@ -190,6 +190,8 @@ function notificationSettings() {
     <span class="option-symbol">${icon(symbol)}</span><span>${title}<small>${text}</small></span>
     <span class="switch" aria-hidden="true"></span></button>`;
   const awaiting = notices.status === 'requesting';
+  const syncHint = notices.status === 'polling' ? copy.notice.pollingHint :
+    notices.packaged === false && ['off','unavailable'].includes(notices.status) ? copy.notice.compat : '';
   const times = [2,4,6,8].map(n =>
     `<button data-duration="${n}" aria-pressed="${p.seconds===n}">${copy.notice.seconds(n)}</button>`).join('');
   return `${header(`<span class="brand">${copy.notice.settings}</span>`)}
@@ -197,7 +199,7 @@ function notificationSettings() {
       ${row(p.enabled || awaiting ? 'disable' : 'enable',copy.notice.enable,noticeStatus(),p.enabled,'bell')}
     </div>
     ${!p.enabled || notices.status==='interrupted' ? noticeIntro() : ''}
-    ${notices.packaged === false ? `<p class="notice-info">${copy.notice.compat}</p>` : ''}
+    ${syncHint ? `<p class="notice-info">${syncHint}</p>` : ''}
     <div class="options">
       ${row('preview',copy.notice.preview,copy.notice.previewHint,p.preview,'eye')}
       ${row('merge',copy.notice.merge,copy.notice.mergeHint,p.merge,'stack')}

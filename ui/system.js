@@ -33,6 +33,9 @@ function sensorDescription(name) {
       return power?.percent == null ? t.unavailable : power.percent+'% · '+t.batteryHint;
     case 'network':
       return t.links[network] || t.unavailable;
+    case 'bluetooth':
+      if (readings.bluetooth == null) return t.radio[readings.bluetoothRadio] || t.unavailable;
+      return readings.bluetooth ? t.devices(readings.bluetooth) : t.none;
     default:
       return readings[name] == null ? t.unavailable : readings[name] ? t.devices(readings[name]) : t.none;
   }

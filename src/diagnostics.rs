@@ -48,8 +48,10 @@ impl Records {
         self.unfinished += other.unfinished;
     }
 
-    pub fn incomplete(self) -> bool {
-        self.malformed + self.unknown + self.oversized > 0
+    pub fn has_errors(self) -> bool {
+        // The size limit is a reader policy, not evidence of invalid JSON.
+        // Keep the skip count in diagnostics without raising a persistent alert.
+        self.malformed != 0 || self.unknown != 0
     }
 }
 

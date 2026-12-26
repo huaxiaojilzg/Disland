@@ -45,6 +45,9 @@ try {
     Assert-Diagnostic 0 @('source=Ready','tasks=0','logs=0','index=Some(Missing)')
     [IO.File]::WriteAllText($rollout,"$head`nPRIVATE_BAD_RECORD`n")
     Assert-Diagnostic 1 @('source=Partial','tasks=0','malformed=1')
+    $large = '{"type":"response_item","payload":"' + ('x' * 2MB) + '"}'
+    [IO.File]::WriteAllText($rollout,"$head`n$start`n$large`n$end`n")
+    Assert-Diagnostic 0 @('source=Ready','tasks=1','running=0','malformed=0','oversized=1')
     [IO.File]::WriteAllText($rollout,"$head`n$start`n"+$end.Substring(0,20))
     Assert-Diagnostic 0 @('source=Ready','tasks=1','running=1','unfinished=1','unnamed=1','current_running=Some(true)')
     [IO.File]::AppendAllText($rollout,$end.Substring(20)+"`n$end`n")

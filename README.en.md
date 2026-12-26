@@ -67,7 +67,7 @@ Disland saves your language and both cat preferences across restarts. The instal
 4. New alerts stay for 2, 4, 6 or 8 seconds. Group messages from the same app or show each separately. Opening an item or marking everything read only changes Disland's count for this session. **Remove from Windows** requires a separate confirmation and affects that one notification.
 5. Opening the panel, full-screen apps and Do not disturb suppress banners. If quiet status is unknown, Disland updates silently by default. Startup and resume sync existing items without replaying them. Press F5 to refresh. If access is denied or revoked, reconnect manually.
 
-Disland uses [Windows Notification Listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) to sync current Windows app notifications. Custom popups and secure desktop prompts are outside its scope. Windows controls its own banners. Titles, messages, app icons and read status stay in memory. The sparse identity package requires Windows 10 version 2004 or later. If registration fails, Codex features still work, but notification access may be periodic or unavailable.
+Disland uses [Windows Notification Listener](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener) to sync current Windows app notifications. Custom popups and secure desktop prompts are outside its scope. Windows controls its own banners. Titles, messages, app icons and read status stay in memory. The sparse identity package requires Windows 10 version 2004 or later. If registration fails, Codex features still work, but notification access may be periodic or unavailable. **Periodic sync** means Disland is connected and checks for changes about every two seconds.
 
 ## System status
 
@@ -82,7 +82,7 @@ Open [System status](./docs/design/cat-island/en/system.png) under **Island sett
 | Power source | Connection to or removal of external power, with charge status where available. |
 | [Low battery](./docs/design/cat-island/en/battery.png) | One alert at or below 20% on battery. Connecting power or reaching 25% re-enables the alert. |
 | Network | Default Wi-Fi, Ethernet, cellular, local or offline status. Network names are never read. Changes between networks of the same type can go unnoticed. |
-| Bluetooth audio | Connected headphones and speakers reported by the classic Bluetooth API. LE-only devices may be unavailable. |
+| Bluetooth audio | Connected headphones and speakers reported by the classic Bluetooth API. If enumeration fails, Disland shows the Bluetooth radio state when available. LE-only devices may be unavailable. |
 | USB devices | Device arrivals, removals and swaps. A composite device counts once. |
 
 One banner appears at a time. Low battery takes priority, followed by mute and volume, power and connections, notifications, then task greetings. Up to five pending alerts expire after 6.5 seconds. Opening the panel, dragging, full-screen windows, startup and resume suppress stale banners. **Follow Do not disturb** defaults to silent updates if quiet status is unavailable.
@@ -105,7 +105,7 @@ Every two seconds, Disland checks local conversations. It reads titles from `ses
 ### First connection and local recovery
 
 - A connected folder can be empty. Start a task in Codex or try a sample to see how a task finishes. The sample never opens Codex or writes read markers. Exit it yourself or wait for a real task update. If only history is available, the overview reports **Connected. No new results.**
-- Open **Island settings → Diagnostics and recovery** to check the session folder, title index, log format and local settings independently. Use **Check again** after fixing a problem. Disland waits for incomplete lines and counts malformed records, oversized entries and unknown outcomes separately. Tasks keep updating without a title index. **Preview summary** lets you review the version, platform, status and counts before choosing to copy them.
+- Open **Island settings → Diagnostics and recovery** to check the session folder, title index, log format and local settings independently. Use **Check again** after fixing a problem. Disland waits for incomplete lines. It skips event lines over 2 MiB and counts them here without raising a warning. Malformed records and unknown outcomes still trigger warnings. Tasks keep updating without a title index. **Preview summary** lets you review the version, platform, status and counts before choosing to copy them.
 - **Back up and reset** saves an exact copy of the current settings file in `backups` inside the data folder, then resets read markers and cat preferences. Existing results become read history. If the backup fails, the operation stops. **Restore backup** preserves the current file and uses the most recent valid backup. Both actions require confirmation and hide task titles. Wait for the result before starting another recovery. A pending jump cannot mark a restored task as read. They leave the current language, notification preferences, system switches and Codex data intact. Backups may contain conversation IDs. Keep them private. The app preserves other compatible settings from the current file and pauses automatic writes for unsupported profile versions.
 
 ### Troubleshooting
@@ -174,11 +174,13 @@ The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interac
 
 For a manual check, switch languages, inspect the checked tray item, times and error messages, then restart. Type in another app during a task completion and verify that focus stays there. Enter and leave full-screen mode. Switch between monitors with different scaling and check centering, cat alignment and click-through corners. Confirm refresh after sleep and check that the desktop is clickable after exit. Test real links only with conversations you are authorized to view.
 
-The [read-only hardware check](./src/desktop/system.rs) starts, reconnects and stops the sensors. It only prints availability. The Windows test also briefly enables these sources in its isolated profile. Neither test records audio, changes volume or networks, or requests notification access.
+The [read-only hardware check](./src/desktop/system.rs) starts, reconnects and stops the sensors. It reports availability and, when classic Bluetooth enumeration fails, the radio state. The Windows test also briefly enables these sources in its isolated profile. Neither test records audio, changes volume or networks, or requests notification access.
 
 ```powershell
 cargo test --locked read_only_sensors -- --ignored --nocapture
 ```
+
+Run `pwsh -NoProfile -File .\scripts\test-windows.ps1 -LiveSignals` separately on an interactive desktop with notification access already granted. It checks seven system readings in an isolated profile, temporarily registers a test sender for the current user and sends a silent Windows toast. Only that sender is allowed and previews stay off. It checks the badge, read state and removal, then cleans up the test toast and registration. Optional `-Capture` screenshots include device status.
 
 On a test device, verify volume changes, speaker and microphone mute, power, low battery, network changes, Bluetooth audio and USB connections. Confirm that switching off a source stops its alerts and resuming never replays prior events.
 

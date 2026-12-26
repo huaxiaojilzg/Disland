@@ -43,7 +43,7 @@ CODEX_HOME
 
 - 缺少 `show_titles` 表示用户尚未选择显示方式。`Board::page_json` 在交给 WebView2 之前清除不可见的标题。临时查看限当前展开页，离页、失焦、收起或存储异常时取消。托盘隐藏立即遮挡已有快照，优先于拖动和悬停。下次授权须由用户发起。运行时先将磁盘偏好设为隐藏，正常退出才提交显示授权。上次写入未完成时忽略旧授权。Windows 通知预览使用独立开关。
 - [示例与诊断页面](../ui/support.js)只模拟界面状态。示例期间不向页面发送真实任务，不持久化阅读基线。采集线程仍轮询，检测到真实任务变化时返回。页面不能提交文件路径或会话链接。
-- [分项诊断](../src/diagnostics.rs)只传递错误类别和计数。日志单行上限为 2 MiB，超长、损坏、未知生命周期和未写完的行分别统计。末尾半行保留下次读取的偏移量，无关事件跳过。每次重试重新读取配置错误和数据源。诊断摘要只使用本地固定文案、版本与数值，用户预览后才可复制。
+- [分项诊断](../src/diagnostics.rs)只传递错误类别和计数。日志单行上限为 2 MiB，超长、损坏、未知生命周期和未写完的行分别统计。超长事件仅在诊断中报告，损坏记录和未知生命周期会将数据源标为部分可用。末尾半行保留下次读取的偏移量，无关事件跳过。每次重试重新读取配置错误和数据源。诊断摘要只使用本地固定文案、版本与数值，用户预览后才可复制。
 - 运行摘要只取活动类别和事件用时，不提取消息正文、命令参数或输出。模型保留执行阶段与最后有效活动时间。未知终态或进行中达到 30 分钟没有进展时进入待确认。速览隐藏按轮次和最后活动时间保存在内存中，新进展、终态或重启解除。未确认结果、断线恢复和示例不触发完成问候。
 - 发现损坏或未来版本配置后停止自动覆盖。用户确认重置或还原后，先原样保存当前文件至 `backups` 下新的编号文件。备份失败则停止。还原取操作前最新可解析的备份，重置重新建立历史基线。每次操作结束后递增内存中的恢复序号。界面收到新序号后才允许再次操作，窗口和后台均忽略先前序号的跳转回执。重置和还原均保留当前语言、通知和系统状态设置，关闭任务标题显示。兼容版本的未知顶层偏好随当前文件保留，不进入任务快照，不从旧备份恢复。启动前的目录、WebView2 和初始化错误通过原生对话框说明。
 
@@ -64,7 +64,7 @@ CODEX_HOME
 [系统工作线程](../src/desktop/system.rs)在首个来源开启后初始化 MTA。窗口转发电源与设备广播，回调只发送唤醒信号。切换设置和恢复会更新版本号，丢弃旧读数。所有来源关闭时释放订阅、设备和 COM 对象并阻塞等待，不继续轮询。独立的通知侦听器仍由通知页控制。
 
 - [音频](../src/desktop/system/audio.rs)通过 Core Audio 读取默认端点，使用已有依赖树中的 `windows-core` 实现 [IAudioEndpointVolumeCallback](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudioendpointvolumecallback-onnotify)。仅当端点支持读取却拒绝订阅时才每 250 毫秒补读。系统广播和每 5 秒的核对负责切换默认端点。输入端点只取静音位。
-- [其他来源](../src/desktop/system/sensors.rs)通过 GetSystemPowerStatus 取电源状态，通过 [NetworkInformation](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation.getinternetconnectionprofile) 取默认连接，响应 NetworkStatusChanged。收到 [设备广播](https://learn.microsoft.com/en-us/windows/win32/devio/dbt-devnodes-changed) 后重新枚举 USB 设备接口。蓝牙只查询本机已连接的经典音频设备，禁止主动发现，使用会话内散列识别变化。蓝牙和无法订阅的网络每 2 秒补读，已启用来源每 12 秒校正。
+- [其他来源](../src/desktop/system/sensors.rs)通过 GetSystemPowerStatus 取电源状态，通过 [NetworkInformation](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation.getinternetconnectionprofile) 取默认连接，响应 NetworkStatusChanged。收到 [设备广播](https://learn.microsoft.com/en-us/windows/win32/devio/dbt-devnodes-changed) 后重新枚举 USB 设备接口。蓝牙只查询本机已连接的经典音频设备，禁止主动发现，使用会话内散列识别变化。经典枚举失败时，工作线程用 WinRT 读取[蓝牙开关状态](https://learn.microsoft.com/en-us/uwp/api/windows.devices.radios.radiostate)，最多等 250 毫秒。开关状态不参与连接数比较，恢复时重新建立基线。蓝牙和无法订阅的网络每 2 秒补读，已启用来源每 12 秒校正。
 - [系统页面](../ui/system.js)与[通知](../ui/alerts.js)共用一个提醒区。合并同类变化，上限五条待显示，等待超过 6.5 秒不再展示。图标、文案和读数在显示时生成。撤销通知访问、关闭来源、勿扰、展开、全屏或恢复会清除相应待显示项。不会改写 Codex 已读状态。
 
 ## 界面语言

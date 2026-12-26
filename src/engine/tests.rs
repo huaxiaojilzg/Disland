@@ -486,11 +486,16 @@ fn partial_empty_unfinished_and_missing_index_are_distinct() {
     assert_eq!(pending.report.records.oversized, 0);
     f.append(&format!("\n{DONE}\n"));
     let huge = engine.apply(Command::Refresh);
-    assert_eq!(huge.health, Health::Partial);
+    assert_eq!(huge.health, Health::Ready);
     assert_eq!(huge.report.records.oversized, 1);
     assert_eq!(huge.report.records.unfinished, 0);
     assert_eq!(huge.tasks.len(), 1);
     assert_eq!(huge, engine.apply(Command::Retry));
+    f.append("not json\n");
+    let mixed = engine.apply(Command::Refresh);
+    assert_eq!(mixed.health, Health::Partial);
+    assert_eq!(mixed.report.records.oversized, 1);
+    assert_eq!(mixed.report.records.malformed, 1);
     fs::write(&f.log, format!("{HEADER}\n{DONE}\n")).unwrap();
     assert_eq!(engine.apply(Command::Refresh).health, Health::Ready);
 }

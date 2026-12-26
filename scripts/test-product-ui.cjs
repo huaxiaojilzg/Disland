@@ -296,6 +296,16 @@ async function run() {
       await push({...empty,health:'offline',report:{...empty.report,directory:'missing'}});
       assert.match(await body(),en?/Session folder missing/:/未找到会话目录/);
       await shot('offline');
+      const large = sample();
+      large.report.records.oversized = 16;
+      await push(large);
+      await view('compact');
+      assert.equal(await page.locator('.compact .brand .warning').count(),0);
+      await view('settings');
+      await click('diagnose');
+      assert.match(await body(),en?/Oversized 16/:/超长 16/);
+      assert.match(await body(),/2 MiB/);
+      await view('overview');
       await push({...empty,health:'partial',report:{...empty.report,records:{...empty.report.records,malformed:1}}});
       assert.match(await body(),en?/could not be parsed/:/无法解析/);
       const history = sample();

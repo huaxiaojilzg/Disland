@@ -7,7 +7,8 @@ param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\disland.exe'),
     [switch]$Capture,
     [switch]$PostClicks,
-    [switch]$ProductOnly
+    [switch]$ProductOnly,
+    [switch]$LiveSignals
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
@@ -503,10 +504,120 @@ function Test-ProductFlows {
     }
 }
 
+function Invoke-TestToast([string]$SenderId, [string]$Action) {
+    # Windows PowerShell provides the WinRT projections. Never request access,
+    # read the notification history or remove anything outside our own tag.
+    powershell.exe -NoProfile -NonInteractive -Command {
+        param($senderId, $action)
+        $ErrorActionPreference = 'Stop'
+        $manager = [Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
+        if ($action -eq 'remove') {
+            $manager::History.Remove('probe','Disland',$senderId)
+            return
+        }
+        $xml = [Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]::new()
+        $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Disland test</text><text>Local notification check</text></binding></visual><audio silent="true"/></toast>')
+        $toast = [Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]::new($xml)
+        $toast.Tag = 'probe'
+        $toast.Group = 'Disland'
+        $toast.SuppressPopup = $true
+        $toast.ExpirationTime = [DateTimeOffset]::Now.AddMinutes(2)
+        $notifier = $manager::CreateToastNotifier($senderId)
+        # Setting may be absent until the sender has published its first toast.
+        if ($null -ne $notifier.Setting -and $notifier.Setting -ne 'Enabled') {
+            throw "Windows test notification setting: $($notifier.Setting)"
+        }
+        $notifier.Show($toast)
+    } -Args $SenderId,$Action
+    if ($LASTEXITCODE -ne 0) { throw "Windows test toast failed ($Action)" }
+}
+
+function Get-IslandText([string]$Pattern) {
+    $filter = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+    $window.FindAll([Windows.Automation.TreeScope]::Descendants, $filter) |
+        Where-Object { $_.Current.Name -match $Pattern } | Select-Object -First 1
+}
+
+function Test-LiveSignals {
+    # Separate opt-in run. Even if other notifications arrive, this profile
+    # accepts only our temporary sender and never enables text previews.
+    New-TestSessions
+    $id = 'Disland.Test.' + [guid]::NewGuid().ToString('N')
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($id))
+    $profileData = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json -AsHashtable
+    $profileData.notifications = @{enabled=$true; preview=$false; whitelist=$true; allowed=@([Convert]::ToHexString($hash).ToLowerInvariant())}
+    $profileData | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $state -Encoding utf8
+    $script:app = Start-TestIsland
+    $script:window = Wait-Island { Get-TestWindow } 'test window'
+    Invoke-Button '展开任务速览'
+    Invoke-Button '灵动岛设置'
+    Invoke-Button '系统状态'
+    Invoke-Button '全部开启'
+    $null = Wait-Button '全部关闭'
+    # WebView exposes switch descriptions in the document text range.
+    $doc = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document))
+    $pattern = $doc.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+    $readings = Wait-Island {
+        $lines = $pattern.DocumentRange.GetText(600) -split '\r?\n'
+        if ($lines -contains '全部关闭' -and $lines -notcontains '正在读取状态' -and $lines -contains 'USB 设备') {
+            $lines
+        }
+    } 'system status'
+    foreach ($label in '输出音量','麦克风静音','电源连接','低电量','网络连接','蓝牙音频','USB 设备') {
+        $i = [array]::IndexOf($readings,$label)
+        Assert-Island ($i -ge 0 -and $readings[$i+1]) "Missing $label description"
+        Write-Output "$label available=$($readings[$i+1] -ne '当前不可用')"
+    }
+    Save-TestImage 'live-system'
+    Invoke-Button '全部关闭'
+    $null = Wait-Button '全部开启'
+    Invoke-Button '返回'
+    Invoke-Button '返回'
+    Invoke-Button '通知中心'
+    $mode = Wait-Island { Get-IslandText '^(实时同步|定时同步)' } 'notification access (must be granted beforehand)'
+    Write-Output "Notification mode: $($mode.Current.Name)"
+    $null = Wait-Island { Get-IslandText '^暂无通知$' } 'empty filtered inbox'
+    Invoke-Button '收起'
+    $null = Wait-Preview
+    $key = "HKCU:\Software\Classes\AppUserModelId\$id"
+    $senderSettings = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$id"
+    Assert-Island (!(Test-Path -LiteralPath $senderSettings)) 'Test sender already exists'
+    New-Item -Path $key -ErrorAction Stop | Out-Null
+    try {
+        New-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Disland Test' | Out-Null
+        Invoke-TestToast $id 'show'
+        $null = Wait-Preview '通知中心 1'
+        $banner = Get-IslandButtons | Where-Object { $_.Current.Name -like '*收到一条新通知*' }
+        Write-Output "Unread badge: 1, banner visible: $([bool]$banner)"
+        if ($banner) { Save-TestImage 'live-banner' }
+        Invoke-Button '展开任务速览'
+        Invoke-Button '通知中心'
+        $null = Wait-Button '全部已读'
+        $null = Wait-Island { Get-IslandButtons | Where-Object { $_.Current.Name -like '*内容已隐藏*' } } 'private test notification'
+        Save-TestImage 'live-notification'
+        Invoke-Button '全部已读'
+        $null = Wait-Island { !(Get-IslandButtons | Where-Object { $_.Current.Name -eq '全部已读' }) } 'unread count cleared'
+        $null = Wait-Button '刷新通知'
+    } finally {
+        try { Invoke-TestToast $id 'remove' }
+        finally {
+            Remove-Item -LiteralPath $key
+            if (Test-Path -LiteralPath $senderSettings) {
+                Remove-Item -LiteralPath $senderSettings
+            }
+        }
+    }
+    $null = Wait-Island { Get-IslandText '^暂无通知$' } 'test toast removed'
+    Write-Output 'PASS: live sensors, filtered Windows notification, badge, hidden preview, read and removal'
+}
+
 $app = $null
 try {
     if ($Capture) { New-Item -ItemType Directory -Path $images -Force | Out-Null }
     New-Item -ItemType Directory -Path $run | Out-Null
+    if ($LiveSignals) { Test-LiveSignals; return }
     Test-StartupMessage 'relative-profile' '绝对路径|absolute paths'
     $blocked = Join-Path $run 'blocked-path'
     New-Item -ItemType File -Path $blocked | Out-Null

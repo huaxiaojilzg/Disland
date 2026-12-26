@@ -19,6 +19,7 @@ windows-future = "0.3.2"
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "ApplicationModel",
+    "Devices_Radios",
     "Foundation",
     "Networking_Connectivity",
     "Security_Cryptography_Core",

@@ -307,7 +307,7 @@ impl Source {
             Ok(()) if self.index.stamp.is_none() => report.index = Some(Issue::Missing),
             Ok(()) => {
                 report.records = self.index.records;
-                if self.index.records.incomplete() {
+                if self.index.records.has_errors() {
                     report.index = Some(Issue::Damaged);
                 }
             }
@@ -365,7 +365,7 @@ impl Source {
         Ok(Scan {
             report,
             health: if report.unreadable > 0
-                || report.records.incomplete()
+                || report.records.has_errors()
                 || report.index.is_some_and(|issue| issue != Issue::Missing)
             {
                 Health::Partial

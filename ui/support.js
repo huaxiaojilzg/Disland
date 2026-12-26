@@ -11,7 +11,7 @@ function connection() {
   }
   if (board.health === 'partial') {
     if (r.records.unknown) return product.unknownLog;
-    if (r.records.malformed || r.records.oversized) return product.malformedLog;
+    if (r.records.malformed) return product.malformedLog;
     if (r.unreadable) return product.unreadableLog;
     return product.indexError;
   }
@@ -99,13 +99,14 @@ function checkRows(detail) {
   const names = offline ? product.unchecked : r.index === 'missing' ? product.missingIndex :
     r.index === 'damaged' ? product.damagedIndex : r.index ? product.unreadable :
     r.unnamed ? product.noName+' '+r.unnamed : product.readable;
-  const bad = a.unknown + a.malformed + a.oversized + r.unreadable;
+  const bad = a.unknown + a.malformed + r.unreadable;
   const records = offline ? product.unchecked : bad ? product.partial :
-    a.unfinished ? product.incomplete : r.logs ? product.ok : product.first;
+    a.unfinished ? product.incomplete : a.oversized ? product.skipped : r.logs ? product.ok : product.first;
   return row(product.directory,source,offline ? product.sourceHelp : '',offline) +
     row(product.index,names,!offline && (r.index || r.unnamed) ? product.indexHelp : '',!offline && (r.index || r.unnamed)) +
     row(product.log,records,offline ? '' : recordSummary(a)+' · '+product.unreadableCount+' '+r.unreadable+
-      (a.unknown || a.malformed || a.oversized ? ' '+product.formatHelp : ''),bad && !offline) +
+      (a.oversized ? ' '+product.sizeHelp : '') +
+      (a.unknown || a.malformed ? ' '+product.formatHelp : ''),bad && !offline) +
     row(product.config,storage ? product.unsaved : product.ok,product.advice[storage],storage);
 }
 

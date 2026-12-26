@@ -40,6 +40,13 @@ async function run(browser,locale) {
   // Both settings pages use .options. Back must restore the parent controls
   // and keyboard focus instead of keeping the notification switches.
   await click('[data-action=notificationSettings]');
+  for (const status of ['polling','live','off']) {
+    await page.evaluate(status=>window.disland.notifications({...notices,packaged:false,status,
+      prefs:{...notices.prefs,enabled:status!=='off'}}),status);
+    const description = await page.locator('#content').innerText();
+    assert.equal(/2 seconds|每 2 秒/.test(description),status==='polling');
+    assert.equal(/Compatibility mode|兼容模式/.test(description),status==='off');
+  }
   await click('[data-action=back]');
   assert.equal(await page.locator('[data-language]').count(),3);
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'notificationSettings');
@@ -116,6 +123,17 @@ async function run(browser,locale) {
     return focused===document.activeElement && document.querySelector('#hint-volume').textContent==='41%';
   }),true);
   await save('system');
+  for (const [state,expected] of [
+    ['off',en?/Bluetooth is off/:/蓝牙已关闭/],
+    ['disabled',en?/Bluetooth is disabled/:/蓝牙已禁用/],
+    ['on',en?/audio status unknown/:/音频设备状态未知/],
+    [null,en?/unavailable/i:/当前不可用/]
+  ]) {
+    await page.evaluate(state=>window.disland.system(systemPrefs,{...readings,bluetooth:null,bluetoothRadio:state}),state);
+    assert.match(await page.locator('#hint-bluetooth').innerText(),expected);
+  }
+  await page.evaluate(()=>window.disland.system(systemPrefs,{...readings,bluetooth:0}));
+  assert.match(await page.locator('#hint-bluetooth').innerText(),en?/No devices connected/:/未连接设备/);
   await click('[data-action=back]');
   assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'system');
   assert.match(await page.locator('#system-status').innerText(),/6/);
