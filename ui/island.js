@@ -316,7 +316,7 @@ function render(focusSelector, animate=false) {
     content.innerHTML = listView(screen.filter);
   } else if (screen.view === 'settings') {
     // Keep the switch nodes alive across snapshots for focus and knob motion.
-    if (!content.querySelector('.options') || screen.locale !== board.locale) {
+    if (!content.querySelector('#notice-status') || screen.locale !== board.locale) {
       content.innerHTML = settingsView();
       screen.locale = board.locale;
     }
