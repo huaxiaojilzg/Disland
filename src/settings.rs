@@ -1,15 +1,25 @@
-use serde::{Deserialize, Serialize};
+use crate::language::Language;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "load_language")]
+    pub language: Language,
     pub hide_tether: bool,
     pub mute_greeting: bool,
     /// The first successful connection. Older completions start out read.
     pub baseline: Option<u64>,
     /// False is an explicit "keep unread" even for a post-install turn.
     pub marks: BTreeMap<String, bool>,
+}
+
+// A stale locale must not invalidate the other preferences or read markers.
+// IPC still deserializes Language strictly.
+fn load_language<'de, D: Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(Language::deserialize(value).unwrap_or_default())
 }
 
 impl Settings {
@@ -101,6 +111,20 @@ mod tests {
                     .get("theme")
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn old_or_unsupported_language_settings_keep_the_rest_of_the_profile() {
+        for json in [
+            r#"{"baseline":4,"marks":{"a/b":false}}"#,
+            r#"{"language":"fr","baseline":4,"marks":{"a/b":false}}"#,
+            r#"{"language":null,"baseline":4,"marks":{"a/b":false}}"#,
+        ] {
+            let data: Settings = serde_json::from_str(json).unwrap();
+            assert_eq!(data.language, Language::System);
+            assert_eq!(data.baseline, Some(4));
+            assert!(data.kept_unread("a/b"));
         }
     }
 

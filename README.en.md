@@ -1,0 +1,148 @@
+# Disland
+
+[简体中文](./README.md) · **English**　|　[Download for Windows x64](https://github.com/huaxiaojilzg/Disland/releases/latest) · [Changelog](./CHANGELOG.md)
+
+Disland keeps your local Codex tasks at the top of your Windows desktop. A blue dot means a task is running. A green dot means a result is unread. Click the strip to expand it, then click a title to return to the conversation or a status to check the elapsed time. Background updates and completion greetings leave your keyboard focus where it is.
+
+![One completed task and two running tasks in the English overview](./docs/design/cat-island/en/overview.png)
+
+[Compact strip](./docs/design/cat-island/en/compact.png) · [All tasks](./docs/design/cat-island/en/more.png) · [Task details](./docs/design/cat-island/en/detail.png) · [Completion greeting](./docs/design/cat-island/en/greeting.png) · [Status animation](./docs/design/cat-island/status-breathing.gif)
+
+The screenshots use sample tasks from the [offline demo](./docs/design/cat-island/demo.html?lang=en). After downloading the source, open `docs/design/cat-island/demo.html` in a browser and append `?lang=en` to the local URL for English sample titles. You can try the pull cord, switch languages and mark results as read without connecting to Codex.
+
+> **Version note**　This guide covers the current source. The v0.2.7 client predates the language selector. To try it before the next release, [build from source](#build-from-source).
+
+## Install and launch
+
+1. Open [GitHub Releases](https://github.com/huaxiaojilzg/Disland/releases/latest). Under **Assets**, download the file ending in `-windows-x64-setup.exe` and the matching `SHA256SUMS.txt`. The v0.2.7 installer is unsigned, so Windows may report an unknown publisher. You can compare the SHA-256 hash with the one in the checksum file.
+2. Quit any running copy of Disland from the system tray. Run the installer. It installs for your account in `%LOCALAPPDATA%\Programs\Disland`, creates a Start menu entry and offers a desktop shortcut. No administrator access is needed. If prompted, install the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download) and run setup again.
+3. Launch Disland from Start and open Codex under the same Windows account. You don't need an API key or Node.js. Results that finished before the first connection start out as read. Find them under **More → All**.
+
+To check the installer in PowerShell, run this in the download folder. Replace the example version with the one you downloaded.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\Disland-0.2.7-windows-x64-setup.exe
+```
+
+**Updates and removal**　Quit Disland before running a newer installer or switching from the portable executable. To uninstall, open **Windows Settings → Apps**, select Disland and choose **Uninstall**. Upgrades and uninstallations keep preferences, read markers and WebView2 data. To roll back, uninstall the newer version before installing an earlier one.
+
+## Language and cat settings
+
+Expand the strip and click the gear in the upper right to open **Island settings**. You can also right-click the tray icon or an empty area of the island and choose **Language → English**. In the Chinese interface, select **灵动岛设置 → 界面语言 → English**.
+
+![Island settings with System, Simplified Chinese and English choices and two independent cat switches](./docs/design/cat-island/en/settings.png)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Language | System | Uses Simplified Chinese for a Chinese Windows display language and English otherwise. Choose **简体中文** or **English** to override it. The interface, times, messages and tray menu update immediately. Conversation titles, filters and read markers stay intact |
+| Show hanging cat | On | Click the cat to expand or collapse. Pull it down at least 32 logical pixels to expand or push it up the same distance to collapse. A short pull springs back. Esc cancels a drag. The strip works with the cat hidden |
+| Greet on completion | On | The cat waves silently for about two seconds when a running task succeeds while the island is collapsed. Nearby completions share a greeting. Full-screen apps, startup, reconnection, failures and interruptions suppress it |
+| Display | Primary | On a multi-monitor setup, choose a display from the context menu for the current session. Disland stays at the top of the work area, below a top taskbar, and hides when a full-screen app covers the display |
+
+Disland saves your language and both cat preferences across restarts. The installer language applies only to setup. The **Cat on duty** theme uses a black strip and graphite panels. Windows reduced motion settings keep the running dots and greeting still.
+
+## Everyday use
+
+| Action | Result |
+| --- | --- |
+| Click anywhere on the strip, or focus it and press Enter or Space | Opens the overview without marking results as read. Up to three columns show the newest unread result, running tasks and then any remaining unread results. Each conversation gets at most one column |
+| Select a task title or **Open in Codex** | Requests the conversation in Codex. Finished results count as read even if the link fails, unless you explicitly kept them unread |
+| Click the status, time or summary | Opens the details and marks a finished result as read. If the task finishes while you're viewing it, click **Completed** to acknowledge it |
+| Choose **Mark as unread** | Keeps the reminder until you choose **Mark as read**. When the conversation starts a new turn, the previous reminder moves to **More** with an **Earlier** prefix |
+| Choose **More** | Switch between **All**, **Unread** and **Running**. Read results stay in **All**. Returning from settings or details restores the filter and scroll position |
+| Press Esc, click the up arrow or switch windows | Esc goes back one level. The arrow and switching windows collapse the island. F5 refreshes tasks |
+| Use the tray icon | Click to expand or collapse. Right-click for settings and **Quit Disland**. Starting another instance with the same data directory expands the existing window |
+
+**Opening conversations**　Disland builds a [local conversation link](https://learn.chatgpt.com/docs/app/commands) from the selected task. If it cannot confirm navigation, it checks the official Codex app and foreground window before using Windows UI Automation to select a uniquely identifiable sidebar entry. Links target conversations, without selecting a specific past message. If a title is ambiguous or a project is collapsed, check that Codex is installed, expand the project and retry from the details.
+
+## Data and privacy
+
+Every two seconds, Disland checks local conversations. It reads titles from `session_index.jsonl` and task events from `rollout-*.jsonl` under `sessions`. It skips archives and recognized subagents. It doesn't read credentials, write to Codex or start another Codex service. There are no startup entries, global hotkeys or background services.
+
+| Location | Default path | Override |
+| --- | --- | --- |
+| Codex data | `%USERPROFILE%\.codex` | Set `CODEX_HOME` to the absolute directory containing `sessions` |
+| Disland data | `%LOCALAPPDATA%\Disland` | Set `DISLAND_DATA_DIR` to a separate writable absolute directory outside the Codex data directory |
+
+- `state.json` stores the `language` choice (`system`, `zh-CN` or `en`), cat preferences, first connection time and read markers. The adjacent `WebView2` folder contains runtime data. Older profiles default to **System**. Disland tracks read status independently of Codex.
+- The island shows titles, status, time and the latest activity category. Missing titles appear as **Untitled task**. It omits prompts, model replies and tool output. **Conversation titles are visible on your desktop.** You can quit Disland before sharing your screen.
+- A new turn restarts the timer. Only explicit completion, failure or interruption events end it. If Codex exits without recording a final event, the task may continue to appear active. The blue dot pulses every 2.4 seconds regardless of progress and stays still when offline.
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No tasks yet | Confirm that Codex has written local sessions. Check your Windows account and `CODEX_HOME`. Look under **More** if all results are read |
+| Status unavailable or some tasks could not be read | Check the last sync time in the overview, directory paths and read permissions. Click **Retry**. Updates resume automatically when the source returns. The local log format can change across Codex versions |
+| Local changes not saved | Check write permissions and free space. Changes stay in memory for the current session. Disland preserves a damaged configuration file. Quit and back it up before repairing it |
+| No language selector | Check the running version. Quit older instances and start a build with bilingual support. Changing the setup language leaves the app preference intact |
+
+## Build from source
+
+On Windows x64, install the Rust MSVC toolchain version 1.92 or newer, Visual Studio C++ Build Tools and the Windows SDK. A regular build uses WebView2 and the Visual C++ x64 runtime. Installer builds link the Visual C++ runtime statically. Run the following in PowerShell from the repository root.
+
+```powershell
+cargo build --release --locked
+.\target\release\disland.exe
+```
+
+Both languages and the interface are embedded in `target\release\disland.exe`. You can copy the executable on its own. The following read-only check prints connection status and counts without titles, paths or conversation IDs. It leaves the first connection time unset. Exit code `0` means success. Code `1` indicates a directory, scan or configuration problem.
+
+```powershell
+.\target\release\disland.exe --check | Out-String
+$LASTEXITCODE
+```
+
+### Windows installer
+
+Packaging also requires PowerShell 7.4+ and [Inno Setup 7](https://jrsoftware.org/isdl.php) with the Simplified Chinese language file. Version 7.1.1 has been tested. For a custom compiler location, append `-Iscc 'full\path\to\ISCC.exe'` to the build command.
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-installer.ps1
+pwsh -NoProfile -File .\scripts\test-installer.ps1
+```
+
+The [build script](./scripts/build-installer.ps1) reads the executable version and invokes the [Inno Setup script](./scripts/disland.iss). Output goes to `target\installer\<version>\Disland-<version>-windows-x64-setup.exe` alongside `SHA256SUMS.txt`.
+
+Run the [installer test](./scripts/test-installer.ps1) under a test account without Disland installed. It temporarily writes to the current user's Start menu and Windows uninstall list. It stops if it finds an existing installation or shortcut. It checks the hash, Chinese setup, English reinstallation, shortcuts, diagnostics, uninstallation and profile retention. Test upgrades separately by installing an earlier version, quitting, running the new installer and checking the version and read markers.
+
+## Verification
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+pwsh -NoProfile -File .\scripts\test-windows.ps1 -Capture
+```
+
+The [Windows test](./scripts/test-windows.ps1) needs PowerShell 7.4+, an interactive desktop and at least 800 × 540 logical pixels on the primary work area. It uses isolated sample sessions to test expansion, focus, click-through regions, languages, filters, new turns, greetings, invalid links, read markers and exit. Keep the test window in the foreground. Omit `-Capture` to skip screenshots in `target\windows-smoke`.
+
+For a manual check, switch languages, inspect the checked tray item, times and error messages, then restart. Type in another app during a task completion and verify that focus stays there. Enter and leave full-screen mode. Switch between monitors with different scaling and check centering, cat alignment and click-through corners. Confirm refresh after sleep and check that the desktop is clickable after exit. Test real links only with conversations you are authorized to view.
+
+### UI checks and README screenshots
+
+The optional [UI test](./scripts/test-bilingual-ui.cjs) requires Node.js and Microsoft Edge. The first command installs Playwright Core under `target`. The second command tests both languages, durations, filters, focus and narrow layouts. Run the last command only when you want to replace all 12 README screenshots with fresh renders of the sample tasks.
+
+```powershell
+npm install --prefix .\target\ui-tools --ignore-scripts --no-package-lock --no-save --no-audit --no-fund playwright-core@1.60.0
+node .\scripts\test-bilingual-ui.cjs
+node .\scripts\test-bilingual-ui.cjs --update-images
+```
+
+## Contributing
+
+Read the [collaboration guide](./AGENTS.md), [architecture](./docs/architecture.md) and [PR template](./.github/pull_request_template.md). Branch from `dev` and open pull requests against `dev`. Record changes under `未发布` in [CHANGELOG.md](./CHANGELOG.md). Releases go through a pull request from `dev` to `release`. Rebuild and test the confirmed `release` commit.
+
+```powershell
+git clone --branch dev https://github.com/huaxiaojilzg/Disland.git
+Set-Location -LiteralPath .\Disland
+git status --short --branch
+git switch -c docs/prototype-scope
+```
+
+The [interactive design guide](./docs/design/cat-island/index.html) includes additional demo controls. The [Codex prototype](./docs/design/island-concepts/codex/README.md) and [early concepts](./docs/design/island-concepts/README.md) are design references. Music and Wi-Fi are concepts only.
+
+## License
+
+[MIT](./LICENSE)

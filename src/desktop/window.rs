@@ -100,7 +100,7 @@ impl Window {
             owner.hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
                 owner.class_name.as_ptr(),
-                w!("Disland · Codex 任务"),
+                w!("Disland"),
                 WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                 0,
                 0,

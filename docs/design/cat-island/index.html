@@ -55,8 +55,8 @@
           <path fill="url(#ridge)" d="M0 295Q93 368 212 381T440 416Q556 437 742 449T1010 454L1320 414V500H0Z"/>
           <path fill="url(#near)" d="M0 432Q245 408 446 465L550 500H0ZM620 500Q773 474 889 445Q1111 381 1320 350V500Z"/>
         </svg>
-        <iframe id="sim" title="可交互的灵动岛原型，使用虚构任务" src="demo.html"></iframe>
-        <div class="desk-caption"><span>DISLAND</span> 本地演示 · 不连接 Codex</div>
+        <iframe id="sim" title="可交互的灵动岛原型，使用虚构任务"></iframe>
+        <div class="desk-caption"><span>DISLAND</span> <small id="sample">本地演示 · 不连接 Codex</small></div>
       </div>
       <div class="controls" aria-label="演示操作">
         <button class="primary" data-try="finish">模拟完成</button>
@@ -70,7 +70,7 @@
       <p id="hint" role="status">点击常驻条任意位置或下拉小猫展开。展开后，点标题模拟跳转，点状态查看详情。</p>
     </div>
     <div class="tour">
-      <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看「修复登录超时」从常亮绿点切到呼吸蓝点。历史未读不能挡住正在运行的任务。</p></div></article>
+      <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看第一个任务从常亮绿点切到呼吸蓝点。历史未读不能挡住正在运行的任务。</p></div></article>
       <article><b>02</b><div><h3>等猫来报信</h3><p>点「模拟完成」，小猫跑到面板中央挥爪。两秒后自动离开，任务仍是未读。连续完成会合并提示。</p></div></article>
       <article><b>03</b><div><h3>留下一个提醒</h3><p>先展开，再点绿点查看详情，选择「标为未读」。下次打开不会清掉它。之后再发消息，旧提醒在「更多」里。</p></div></article>
     </div>
@@ -146,7 +146,7 @@
       <div class="dark-intro">
         <p class="eyebrow">NEKO &nbsp; / &nbsp; 2.0 s</p>
         <h3>跑来挥一下爪，<br>把空间留还给你。</h3>
-        <p>「黑猫值班」是唯一主题。点速览或列表里的齿轮，分别开关拉绳和完成问候。右键菜单同步更新，重启保留设置。</p>
+        <p>点齿轮选择「跟随系统」「简体中文」或「English」，也可以分别开关拉绳与完成问候。客户端会同步右键菜单，重启保留设置。演示可切换到<a href="?lang=en#try">英文样例</a>或<a href="?lang=zh-CN#try">中文样例</a>。</p>
       </div>
       <div class="beats">
         <div><time>0 — 480 ms</time><p><strong>跑入</strong>呼吸蓝点换成常亮绿点，小猫从左侧跑入，轻轻点头。只在收起状态，且确实观察到本轮由运行转为成功时出现。</p></div>
@@ -169,7 +169,7 @@
       <p>面板只提交本地任务标识。Rust 核对会话，再请求系统打开。若桌面端只被唤醒却停在旧页面，客户端会再检查一次实际显示的会话。</p>
     </div>
     <div class="pipeline">
-      <article><span>01</span><h3>读取与排序</h3><p>工作线程增量读取索引和事件文件，按会话及轮次合并。只将变化后的快照发到窗口。保存基线、阅读标记和两个小猫开关，界面只展示标题、状态和操作类别。</p><code>source.rs → engine.rs → model.rs</code></article>
+      <article><span>01</span><h3>读取与排序</h3><p>工作线程增量读取索引和事件文件，按会话及轮次合并。只将变化后的快照发到窗口。保存基线、阅读标记、语言和两个小猫开关，界面只展示标题、状态和操作类别。</p><code>source.rs → engine.rs → model.rs</code></article>
       <article><span>02</span><h3>验证与唤起</h3><p>只为当前快照中的有效编号构造 <a href="https://learn.chatgpt.com/docs/app/commands">OpenAI 本地会话链接</a>，不接收网页传入的地址、脚本或指令。独立线程调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw">Windows Shell</a>，点击期间抑制重复请求。</p><code>codex://threads/&lt;thread-id&gt;</code></article>
       <article><span>03</span><h3>确认与恢复</h3><p>核对官方应用包与前台窗口，在<a href="https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading">独立的 UI 自动化线程</a>检查工具栏。需要时仅调用唯一匹配的侧栏按钮并再次确认。用户切换应用后停止跟进。</p><code>desktop/links.rs → client.rs</code></article>
     </div>
@@ -247,6 +247,8 @@
 <script>
 const desk = document.querySelector('#desk');
 const sim = document.querySelector('#sim');
+const englishSample = new URLSearchParams(location.search).get('lang') === 'en';
+sim.src=englishSample?'demo.html?lang=en':'demo.html';
 const hint = document.querySelector('#hint');
 function control(button) {
   const action=button.dataset.try;
@@ -255,7 +257,12 @@ function control(button) {
 document.querySelectorAll('[data-try]').forEach(button=>button.addEventListener('click',()=>control(button)));
 window.addEventListener('message',event=>{
   if (event.source!==sim.contentWindow || !event.data?.dislandDemo) return;
-  const {height,note}=event.data;
+  const {height,note,locale}=event.data;
+  if (locale) {
+    const sample=document.querySelector('#sample');
+    sample.lang=locale;
+    sample.textContent=locale==='en'?'Offline demo · Sample tasks':'本地演示 · 不连接 Codex';
+  }
   if(Number.isFinite(height)) desk.style.setProperty('--height', Math.max(290,Math.min(height,600)+35)+'px');
   if(note) hint.textContent=note;
 });

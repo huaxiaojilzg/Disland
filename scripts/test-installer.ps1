@@ -46,12 +46,16 @@ try {
     $env:CODEX_HOME = "$run\codex"
     New-Item -ItemType Directory -Path $env:DISLAND_DATA_DIR, "$env:CODEX_HOME\sessions" | Out-Null
     New-Item -ItemType File -Path "$env:CODEX_HOME\session_index.jsonl" | Out-Null
-    '{"baseline":42,"hide_tether":true,"marks":{"test/turn":false}}' | Set-Content -LiteralPath $state
+    '{"language":"en","baseline":42,"hide_tether":true,"marks":{"test/turn":false}}' | Set-Content -LiteralPath $state
     $before = (Get-FileHash -LiteralPath $state).Hash
     $shell = New-Object -ComObject WScript.Shell
     foreach ($stage in 'install', 'reinstall') {
-        Invoke-DislandSetup $setup.FullName $stage "/DIR=`"$dir`" /LANG=zhCN"
+        $language = if ($stage -eq 'install') { 'zhCN' } else { 'en' }
+        Invoke-DislandSetup $setup.FullName $stage "/DIR=`"$dir`" /LANG=$language"
         if (!(Test-DislandRegistration)) { throw 'Unexpected current-user uninstall entry.' }
+        if ((Get-ItemPropertyValue -LiteralPath $key -Name 'Inno Setup: Language') -ne $language) {
+            throw "Unexpected installer language for $stage."
+        }
         if (!(Test-Path -LiteralPath $menu) -or $shell.CreateShortcut($menu).TargetPath -ne $exe -or
             (Test-Path -LiteralPath $desktop)) { throw 'Unexpected shortcut configuration.' }
         if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $built.FullName).Hash) {
