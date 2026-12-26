@@ -19,7 +19,7 @@
       Disland
     </a>
     <nav aria-label="章节"><a href="#try">试用</a><a href="#rules">状态规则</a><a href="#motion">拉绳与动效</a><a href="#roadmap">开发路线</a><a href="#verify">验收</a></nav>
-    <span class="version">Windows &nbsp; / &nbsp; 0.2.5</span>
+    <span class="version">Windows &nbsp; / &nbsp; 0.2.7</span>
   </div>
 </header>
 <main class="site" id="top">
@@ -70,7 +70,7 @@
       <p id="hint" role="status">点击常驻条任意位置或下拉小猫展开。展开后，点标题模拟跳转，点状态查看详情。</p>
     </div>
     <div class="tour">
-      <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看「修复登录超时」从绿点切到蓝环。历史未读不能挡住正在运行的任务。</p></div></article>
+      <article><b>01</b><div><h3>看新一轮</h3><p>点「同一会话再发消息」，看「修复登录超时」从常亮绿点切到呼吸蓝点。历史未读不能挡住正在运行的任务。</p></div></article>
       <article><b>02</b><div><h3>等猫来报信</h3><p>点「模拟完成」，小猫跑到面板中央挥爪。两秒后自动离开，任务仍是未读。连续完成会合并提示。</p></div></article>
       <article><b>03</b><div><h3>留下一个提醒</h3><p>先展开，再点绿点查看详情，选择「标为未读」。下次打开不会清掉它。之后再发消息，旧提醒在「更多」里。</p></div></article>
     </div>
@@ -80,7 +80,7 @@
     <div class="section-head"><p class="eyebrow">01 &nbsp;/&nbsp; BEHAVIOR</p><h2>一个会话，一条当前状态</h2>
       <p>抬头时最需要知道的是哪些任务还在跑，哪些结果值得马上打开。「更多」负责找历史提醒，详情负责本轮结果。</p></div>
     <div class="flow">
-      <div><span class="ring"></span><strong>进行中</strong><small>收到新轮次的开始事件</small></div><i>→</i>
+      <div><span class="dot running"></span><strong>进行中</strong><small>收到新轮次的开始事件</small></div><i>→</i>
       <div><span class="dot"></span><strong>完成未读</strong><small>等待用户查看</small></div><i>→</i>
       <div><span class="check">✓</span><strong>已读</strong><small>退出三列，保留在全部</small></div><i>⇄</i>
       <div><span class="dot keep"></span><strong>手动未读</strong><small>只由手动已读解除</small></div>
@@ -88,7 +88,8 @@
     <div class="table-wrap"><table>
       <thead><tr><th>用户动作或事件</th><th>即时反馈</th><th>下一步与边界</th></tr></thead>
       <tbody>
-        <tr><td>同一会话再次发消息</td><td>观察到新轮次开始，切换到蓝环并重置计时。当前详情跟随新轮次。</td><td>按会话先取最新一轮，再分配三列。普通旧结果退出当前列表，手动保留的旧轮次进入历史提醒。</td></tr>
+        <tr><td>任务执行中</td><td>常驻条、速览、筛选、列表和详情里的蓝点同步呼吸，每 2.4 秒一轮。详情保留计时和最近一步。</td><td>呼吸只表示正在执行。计数为零、数据源离线或系统开启减少动态效果时，蓝点静止。未读和已读标记始终静止。</td></tr>
+        <tr><td>同一会话再次发消息</td><td>观察到新轮次开始，切换到呼吸蓝点并重置计时。当前详情跟随新轮次。</td><td>按会话先取最新一轮，再分配三列。普通旧结果退出当前列表，手动保留的旧轮次进入历史提醒。</td></tr>
         <tr><td>同时有很多任务</td><td>预留一个位置给最新未读，其次按开始时间显示进行中，有空位再补未读。</td><td>区分线程和轮次。窄屏显示一或两列，超出的任务始终可从「更多」进入。</td></tr>
         <tr><td>点击收起的常驻条</td><td>点爪印、状态、标题或留白都只展开任务速览。Enter 和空格也可以展开。</td><td>收起时整条只有一个按钮。此操作保留所有未读，不会跳转或打开详情。「更多」位于展开后的右上方。</td></tr>
         <tr><td>展开后点击任务标题</td><td>立即将该轮已结束的结果记为已读，同时请求打开对应会话。</td><td>跳转失败保留本地详情和重试。手动保留的未读优先级更高。链接定位到会话，无法保证滚到某条历史消息。</td></tr>
@@ -148,7 +149,7 @@
         <p>「黑猫值班」是唯一主题。点速览或列表里的齿轮，分别开关拉绳和完成问候。右键菜单同步更新，重启保留设置。</p>
       </div>
       <div class="beats">
-        <div><time>0 — 480 ms</time><p><strong>跑入</strong>蓝环换成绿点，小猫从左侧跑入，轻轻点头。只在收起状态，且确实观察到本轮由运行转为成功时出现。</p></div>
+        <div><time>0 — 480 ms</time><p><strong>跑入</strong>呼吸蓝点换成常亮绿点，小猫从左侧跑入，轻轻点头。只在收起状态，且确实观察到本轮由运行转为成功时出现。</p></div>
         <div><time>480 — 1,680 ms</time><p><strong>挥爪</strong>显示「做好啦，喵！」。多个任务完成时合并数量。没有声音，不改变输入焦点，不自动标记已读。</p></div>
         <div><time>1,680 — 2,000 ms</time><p><strong>退场</strong>内容向右退场。两次问候开始时间至少相隔 6 秒。开启减少动态效果时仅显示静态提示。</p></div>
         <div><time>随时让路</time><p>全屏、拖动、已展开、断线恢复、失败或中断时跳过问候。拖住绳子时暂停已有动画，避免挂点跳动。没有待看任务时小猫闭眼休息。</p></div>
@@ -198,7 +199,7 @@
     <div class="section-head">
       <p class="eyebrow">04 &nbsp;/&nbsp; NEXT STEPS</p>
       <h2>接下来先做好「找到任务」</h2>
-      <p>本次交付至 0.2.5。下面是后续建议，按一名熟悉项目的 Windows 开发者估算，含开发和回归时间。先用本地功能验证，再按需扩展系统接入。</p>
+      <p>本次交付至 0.2.7。下面是后续建议，按一名熟悉项目的 Windows 开发者估算，含开发和回归时间。先用本地功能验证，再按需扩展系统接入。</p>
     </div>
     <div class="milestones">
       <article>
@@ -232,7 +233,7 @@
       <p>在演示里可验证前两步和拖动手感。真实唤起、鼠标穿透、全屏与系统恢复需要 Windows 客户端。勾选仅保留到本页关闭。</p>
     </div>
     <div class="checks">
-      <label><input type="checkbox"><span><b>再次运行</b>先模拟完成，再在原会话发一条消息。观察到新的开始事件后应恢复蓝环，从零重新计时。</span></label>
+      <label><input type="checkbox"><span><b>再次运行</b>连续模拟完成三次，展开速览，确认「进行中 0」静止。再在原会话发一条消息，蓝点应恢复呼吸，详情从零重新计时。</span></label>
       <label><input type="checkbox"><span><b>已读与手动提醒</b>点常驻条展开，确认未读仍在。点绿点、标回未读、重新打开。提醒应保留。再开启一轮，检查「更多」里的历史提醒和当前运行状态。</span></label>
       <label><input type="checkbox"><span><b>真实会话</b>在 Codex 打开别的页面并最小化，然后点岛上的标题。核对项目与目标会话，确认没有发出消息。</span></label>
       <label><input type="checkbox"><span><b>快速往返</b>连续下拉过界再拉回，分别在不足阈值、超过阈值和按 Esc 后松手。每次最多切换一次，猫和绳子保持完整。</span></label>
