@@ -320,6 +320,27 @@ try {
     Invoke-Button '灵动岛设置'
     $null = Wait-Button '返回'
     Save-TestImage 'settings'
+    Invoke-Button '通知设置'
+    $null = Wait-Button '6 秒'
+    Invoke-Button '返回'
+    Invoke-Button '系统状态'
+    # This only enables read-only sensors for the isolated child. No volume
+    # changes, recording, notification consent or device operations.
+    Invoke-Button '全部开启'
+    $null = Wait-Island {
+        $options = (Get-Content -LiteralPath $state -Raw | ConvertFrom-Json).system
+        $options.volume -and $options.microphone -and $options.usb -and $options.network
+    } 'system preference persistence'
+    Invoke-Button '全部关闭'
+    $null = Wait-Island {
+        $options = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
+        $options.system.followQuiet -and !$options.system.volume -and !$options.system.usb -and
+            !$options.system.network -and !$options.system.bluetooth -and !$options.notifications.enabled
+    } 'release system subscriptions'
+    $null = Wait-Button '全部开启'
+    Save-TestImage 'system-settings'
+    Invoke-Button '返回'
+    $null = Wait-Button '系统状态'
     Invoke-Button '返回'
     $null = Wait-Button '更多'
     Invoke-Button '收起'
@@ -459,7 +480,7 @@ try {
     $null = Wait-Button '未读 1'
     $null = Wait-Button '全部 6'
     Stop-TestIsland
-    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, filters, resume, greeting, automatic/manual read, invalid link, restart and exit'
+    Write-Output 'PASS: shape, pull and tap, focus, singleton, languages, alert settings, filters, resume, greeting, automatic/manual read, invalid link, restart and exit'
 } finally {
     Stop-TestIsland
     # Remove only the per-run child of this checkout's build directory.

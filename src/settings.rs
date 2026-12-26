@@ -11,6 +11,8 @@ pub struct Settings {
     pub mute_greeting: bool,
     #[serde(deserialize_with = "load_notifications")]
     pub notifications: crate::notifications::Preferences,
+    #[serde(deserialize_with = "load_system")]
+    pub system: crate::system::Preferences,
     /// The first successful connection. Older completions start out read.
     pub baseline: Option<u64>,
     /// False is an explicit "keep unread" even for a post-install turn.
@@ -22,6 +24,13 @@ pub struct Settings {
 fn load_language<'de, D: Deserializer<'de>>(input: D) -> Result<Language, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
     Ok(Language::deserialize(value).unwrap_or_default())
+}
+
+fn load_system<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<crate::system::Preferences, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(crate::system::Preferences::deserialize(value).unwrap_or_default())
 }
 
 // A broken app filter must never silently opt the user into a wider feed.
@@ -170,6 +179,24 @@ mod tests {
             assert_eq!(data.language, Language::System);
             assert_eq!(data.baseline, Some(4));
             assert!(data.kept_unread("a/b"));
+        }
+    }
+
+    #[test]
+    fn older_profiles_do_not_start_hardware_sensors_or_lose_notification_choices() {
+        for input in [
+            r#"{"notifications":{"seconds":6}}"#,
+            r#"{"notifications":{"seconds":6},"system":{"microphone":"enabled"}}"#,
+        ] {
+            let mut settings: Settings = serde_json::from_str(input).unwrap();
+            assert_eq!(settings.notifications.seconds, 6);
+            assert!(!settings.system.active());
+            settings.system.volume = true;
+            let saved = serde_json::to_vec(&settings).unwrap();
+            let restored: Settings = serde_json::from_slice(&saved).unwrap();
+            assert_eq!(settings, restored);
+            assert!(!restored.system.microphone);
+            assert!(!restored.notifications.enabled);
         }
     }
 

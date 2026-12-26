@@ -18,6 +18,7 @@ pub enum Command {
     ToggleTether,
     ToggleGreeting,
     Notifications(crate::notifications::Preferences),
+    System(crate::system::Preferences),
     Stop,
 }
 
@@ -96,6 +97,10 @@ impl Engine {
             }
             Command::ToggleGreeting => {
                 self.settings.mute_greeting = !self.settings.mute_greeting;
+                self.dirty = true;
+            }
+            Command::System(options) => {
+                self.settings.system = options;
                 self.dirty = true;
             }
             Command::Notifications(options) => {

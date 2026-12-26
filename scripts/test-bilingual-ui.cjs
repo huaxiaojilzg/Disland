@@ -74,6 +74,23 @@ async function verify(browser, locale) {
   await checkView('detail','detail',720,116);
   await demoAction('settings');
   await checkView('settings','settings',832,114);
+  await island.locator('[data-action=system]').click();
+  await island.locator('[data-system=all]').click();
+  await island.locator('[data-system=network][aria-checked=true]').waitFor();
+  await checkView('system','system',832,114);
+  const lastSwitch = island.locator('[data-system=followQuiet]');
+  assert.ok(await lastSwitch.evaluate(el => el.getBoundingClientRect().bottom <=
+    el.closest('.status-scroll').getBoundingClientRect().bottom+1));
+  await demoAction('volume');
+  await frame.locator('#flash [data-kind=volume]').waitFor();
+  await checkView('compact','volume',986,126);
+  await demoAction('battery');
+  await frame.locator('#flash [data-kind=battery]').waitFor();
+  await checkView('compact','battery',986,126);
+  // A low-battery alert intentionally suppresses simultaneous greetings.
+  // Reading the status dismisses it before the independent greeting test.
+  await frame.locator('#flash [data-kind=battery]').click();
+  await island.locator('[data-system=all]').waitFor();
   await demoAction('finish');
   await frame.locator('#greeting').waitFor();
   assert.equal(await frame.locator('.greet-copy').textContent(),en?'All done, meow!':'做好啦，喵！');
